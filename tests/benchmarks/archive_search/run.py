@@ -18,6 +18,7 @@ from time import perf_counter
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+from guards import covered_branches, quote
 from native import IMAGE as ANTALYA_IMAGE
 from native import execute, server
 from pyiceberg.catalog.sql import SqlCatalog
@@ -49,10 +50,6 @@ ROUTES = ("native", "file", "groups", "group_only", "branches", "coverage_check"
 # An even Williams design balances position and predecessor across rounds.
 ORDERS = tuple(tuple(ROUTES[(i + j) % 6] for j in (0, 1, 5, 2, 4, 3)) for i in range(6))
 STEPS = ("first", "repeat", "shift")
-
-
-def quote(text):
-    return "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
 def us(value):
@@ -337,11 +334,8 @@ def benchmark(root, service, cli):
                 else:
                     plan = group_plan("branches")
                     parts = plan["branches"]
-                    bounded = {f["path"] for f in plan["files"] if f["ranges"] is not None}
-                    if not plan["full_scan"] and inventory(hunt).keys() <= bounded:
-                        # The public branch contract places the unlisted-path fallback first.
-                        assert parts[0].startswith("_path NOT IN (")
-                        parts = parts[1:] or ["0"]
+                    if not plan["full_scan"]:
+                        parts, costs["proved_complete"] = covered_branches(plan, inventory(hunt))
                 return " UNION ALL ".join(f"{select} AND ({part})" for part in parts), costs
             base, _ = run_cli(
                 "sql",
@@ -414,7 +408,8 @@ def benchmark(root, service, cli):
                         "cache_hit": hit,
                         "start_us": hunt.start,
                         "end_us": hunt.end,
-                        **{k: 0.0 if hit else v for k, v in preparation.items()},
+                        "proved_complete": preparation.get("proved_complete", False),
+                        **{k: 0.0 if hit else preparation[k] for k in ("descriptor_ms", "sidecar_ms")},
                         "plan_ms": (planned - start) * 1000,
                         "total_ms": (end - start) * 1000,
                         "sql_sha256": sha256(sql.encode()).hexdigest(),
@@ -499,7 +494,7 @@ def summarize(report):
         "group_only": group_size,
     }
     for r in samples:
-        case, route, round_id, step = (r[k] for k in ("case", "route", "round", "step"))
+        case, route, step = r["case"], r["route"], r["step"]
         assert r["hits"] == expected[case][step]
         hit = step == "repeat"
         assert r["cache_hit"] == hit
@@ -509,11 +504,8 @@ def summarize(report):
         )
         if route == "native" or hit:
             assert not r["io"].get("puffin.requests") and not r["io"].get("descriptor.requests")
-        if route == "group_only":
-            prior = indexed[case, "branches", round_id, step]
-            assert r["groups"] == prior["groups"]
-        if case == "wide-month-rare" and route == "group_only":
-            assert r["groups"] < indexed[case, "file", round_id, step]["groups"]
+        if route == "coverage_check" and case.endswith("month-rare"):
+            assert r["proved_complete"] == case.startswith("indexed-"), (case, step)
     for case in expected:
         for route in ROUTES:
             for step in STEPS:

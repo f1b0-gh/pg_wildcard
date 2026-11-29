@@ -17,13 +17,14 @@ from time import perf_counter
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+from guards import covered_branches, quote
 from native import IMAGE as ENGINE_IMAGE
 from native import execute, server
 from pyiceberg.catalog.sql import SqlCatalog
 from pyiceberg.io.pyarrow import parquet_file_to_data_file
 from pyiceberg.table import StaticTable
 from pyiceberg.transforms import DayTransform, MonthTransform
-from run import BUCKET, DATA_SCHEMA, PATTERN, endpoint, inventory_guard, quote, us
+from run import BUCKET, DATA_SCHEMA, PATTERN, endpoint, inventory_guard, us
 from store import IMAGE as STORE_IMAGE
 from store import storage
 
@@ -348,11 +349,7 @@ class Layout:
             if sql_mode == "search":
                 assert group["match_sql"] == exact
             elif not group["full_scan"]:
-                bounded = {f["path"] for f in group["files"] if f["ranges"] is not None}
-                if self.inventory(pin).keys() <= bounded:
-                    assert branches[0].startswith("_path NOT IN (")
-                    branches = branches[1:] or ["0"]
-                    details["proved_complete"] = True
+                branches, details["proved_complete"] = covered_branches(group, self.inventory(pin))
             details.update(full_scan=group["full_scan"], covered_files=indexes[mode]["files"])
             return " UNION ALL ".join(f"{base} AND ({branch})" for branch in branches), details
 
