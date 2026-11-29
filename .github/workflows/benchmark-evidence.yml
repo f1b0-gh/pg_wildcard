@@ -1,13 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
-name: Archived benchmark evidence
+name: Benchmark evidence
 on:
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Benchmark to run
+        type: choice
+        options:
+          - archived
+          - archive-search
+        default: archived
 
 permissions:
   contents: read
 
 jobs:
   verify:
+    if: inputs.suite != 'archive-search'
     name: Download and reproduce archived measurements
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -19,3 +28,47 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 tools/verify_benchmark_artifacts.py
+
+  archive-search:
+    if: inputs.suite == 'archive-search'
+    name: Native Antalya and RustFS (service ${{ matrix.service }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [1, 2]
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Build wc-lake and install the pinned fixture dependencies
+        run: |
+          cargo build --locked --manifest-path libwildcard/Cargo.toml --features cold --bin wc-lake
+          python3 -m pip install -r .github/requirements.txt
+      - name: Compare archive plans against exact RE2 over S3
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          python3 -u tests/benchmarks/archive_search/run.py --pull-images \
+            --wc-lake libwildcard/target/debug/wc-lake --service "$SERVICE" \
+            --output "$RUNNER_TEMP/archive-search"
+          cat "$RUNNER_TEMP/archive-search/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: archive-search-service-${{ matrix.service }}
+          path: ${{ runner.temp }}/archive-search
+          if-no-files-found: warn

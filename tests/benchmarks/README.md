@@ -734,3 +734,19 @@ persistent versus fresh backends, settings identities and actual 30/61-second
 insertion-expiry checks. Cold and warm phases are intentional; connection setup
 is recorded separately from query time. Keep the same release-build flags when
 comparing cache implementations. Never run builds or tests during timing.
+
+## Monthly archive search over S3
+
+Run the **Benchmark evidence** workflow with the `archive-search` suite for the
+revision under test. Two GitHub-hosted runners start digest-pinned Antalya and
+RustFS containers, then compare file-level pruning, a snapshot-wide time
+predicate, and `plan-groups --range-sql branches`. Each runner checks full
+RE2 hits, including their evidence and duplicate multiplicity, on both the
+indexed snapshot and a snapshot with a late append. A narrow time window
+provides a control. The raw JSON artifact records query IDs, plan-cache status,
+latency, row groups, and S3 requests and bytes. Timings are informational.
+The job checks that the split query reduces row groups for both wide hunts.
+
+```sh
+gh workflow run benchmark-evidence.yml --ref <branch> -f suite=archive-search
+```
