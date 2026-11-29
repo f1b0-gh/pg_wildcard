@@ -275,6 +275,15 @@ as the fallback when the combined escaped predicates exceed 64 KiB. Cache
 generated plans only under the same immutable coverage, field bindings, view,
 pattern, window and access scope. Pin each execution to its admitted snapshot.
 
+When the row-group sidecar covers the files of interest, `--range-sql search`
+returns just `branches`, `full_scan` and `match_sql` from that sidecar in one
+call. The expression in `match_sql` uses the requested match kind and view of
+the bound search column. In each SELECT, use
+`WHERE (scope) AND (original_time_window) AND (match_sql) AND (branch)`,
+including when the only branch is `1`. Pin the snapshot for the whole query.
+A separate file index can still prune files outside the group sidecar's
+coverage. The single-sidecar plan scans those files with the exact filters.
+
 Sparse identity construction requires a UTF-8 guard and writes
 `wildcard-sparse-identity-v2`; readers also accept v1. `plan-identities
 --guard-sql on` adds quoted identity predicates. Plans use `full_scan` and

@@ -107,9 +107,12 @@ def check_group_window(catalog, engine, wc_lake, work_dir):
             [wc_lake, "plan-groups", sidecar, *opts[:-1], "branches"]))
         branches = branch_plan["branches"]
         assert len(branches) == 2
+        search = json.loads(subprocess.check_output(
+            [wc_lake, "plan-groups", sidecar, *opts[:-1], "search"]))
+        assert search["branches"] == branches and not search["full_scan"]
         guard = f"(_path != {literal(known_path)} OR ({known['range_sql']}))"
-        exact = (f"event_time >= {endpoint(noon)} AND event_time < {endpoint(end)} "
-                 f"AND match(message, {literal(pattern)})")
+        window = f"event_time >= {endpoint(noon)} AND event_time < {endpoint(end)}"
+        exact = f"{window} AND match(message, {literal(pattern)})"
         appended_ids = sorted([*original_ids, 7, 7])
         for snapshot, expected in [
             (original.snapshot_id, original_ids),
@@ -121,7 +124,8 @@ def check_group_window(catalog, engine, wc_lake, work_dir):
                             f"SETTINGS iceberg_snapshot_id={snapshot}")
                 assert [int(row[0]) for row in hits] == expected, (snapshot, predicate, expected, hits)
             union = " UNION ALL ".join(
-                f"SELECT id FROM window_events WHERE {exact} AND ({branch})" for branch in branches)
+                f"SELECT id FROM window_events WHERE {window} AND ({search['match_sql']}) AND ({branch})"
+                for branch in search["branches"])
             hits = rows(f"SELECT id FROM ({union}) ORDER BY id SETTINGS iceberg_snapshot_id={snapshot}")
             assert [int(row[0]) for row in hits] == expected, (snapshot, branches, expected, hits)
     print("windowed group guards: exact IDs and duplicate counts agree on three snapshots,"

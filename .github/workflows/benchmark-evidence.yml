@@ -41,7 +41,6 @@ jobs:
     env:
       CARGO_BUILD_JOBS: '2'
       CARGO_INCREMENTAL: '0'
-      CARGO_PROFILE_DEV_DEBUG: '0'
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
     steps:
@@ -56,14 +55,14 @@ jobs:
           python-version: '3.12'
       - name: Build wc-lake and install the pinned fixture dependencies
         run: |
-          cargo build --locked --manifest-path libwildcard/Cargo.toml --features cold --bin wc-lake
+          cargo build --release --locked --manifest-path libwildcard/Cargo.toml --features cold --bin wc-lake
           python3 -m pip install -r .github/requirements.txt
       - name: Compare archive plans against exact RE2 over S3
         env:
           SERVICE: ${{ matrix.service }}
         run: |
           python3 -u tests/benchmarks/archive_search/run.py --pull-images \
-            --wc-lake libwildcard/target/debug/wc-lake --service "$SERVICE" \
+            --wc-lake libwildcard/target/release/wc-lake --service "$SERVICE" \
             --output "$RUNNER_TEMP/archive-search"
           cat "$RUNNER_TEMP/archive-search/summary.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

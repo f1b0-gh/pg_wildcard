@@ -739,13 +739,18 @@ comparing cache implementations. Never run builds or tests during timing.
 
 Run the **Benchmark evidence** workflow with the `archive-search` suite for the
 revision under test. Two GitHub-hosted runners start digest-pinned Antalya and
-RustFS containers, then compare file-level pruning, a snapshot-wide time
-predicate, and `plan-groups --range-sql branches`. Each runner checks full
+RustFS containers and build `wc-lake` in release mode. They compare file-level
+pruning, a snapshot-wide time predicate, and two disjoint-branch routes. One
+uses both file and row-group sidecars. The other uses the row-group sidecar
+alone with `plan-groups --range-sql search`. Each runner checks full
 RE2 hits, including their evidence and duplicate multiplicity, on both the
 indexed snapshot and a snapshot with a late append. A narrow time window
-provides a control. The raw JSON artifact records query IDs, plan-cache status,
-latency, row groups, and S3 requests and bytes. Timings are informational.
-The job checks that the split query reduces row groups for both wide hunts.
+provides a control. Each hunt gets four rounds with balanced route order, one
+plan-cache miss and two hits per route per round. The raw JSON records query
+IDs, planning and total latency, row groups, and S3 requests and bytes.
+Timings are informational. The job verifies sidecar bytes for every plan-cache
+miss and hit, and equal row-group reads for both disjoint-branch routes on
+this fixture.
 
 ```sh
 gh workflow run benchmark-evidence.yml --ref <branch> -f suite=archive-search

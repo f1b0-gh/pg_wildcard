@@ -4,6 +4,10 @@
 use std::process::{Command, Output};
 
 fn plan_legacy_groups(mode: &str, options: &str) -> Output {
+    plan_legacy_pattern(mode, "regex", "raw", "[0-9]", options)
+}
+
+fn plan_legacy_pattern(mode: &str, kind: &str, view: &str, pattern: &str, options: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_wc-lake"))
         .args([
             "plan-groups",
@@ -22,11 +26,11 @@ fn plan_legacy_groups(mode: &str, options: &str) -> Output {
             "--guard-field-id",
             "1",
             "--kind",
-            "regex",
+            kind,
             "--view",
-            "raw",
+            view,
             "--pattern",
-            "[0-9]",
+            pattern,
             "--range-sql",
             mode,
         ])
@@ -90,4 +94,44 @@ fn branches_retain_unlisted_paths_and_widen_when_there_is_no_plan() {
     assert_eq!(plan["branches"], serde_json::json!(["1"]));
     assert_eq!(plan["full_scan"], true);
     assert_eq!(plan["files"], serde_json::json!([]));
+}
+
+#[test]
+fn search_keeps_the_exact_view_and_pattern_when_pruning_widens() {
+    let result = plan_legacy_pattern("search", "iregex", "decoded", "[a-z]'", "");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let plan: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(
+        plan,
+        serde_json::json!({
+            "full_scan": true,
+            "branches": ["1"],
+            "match_sql": r"match(lower(decodeURLComponent(message)), '(?i)[a-z]\'')",
+        })
+    );
+}
+
+#[test]
+fn search_applies_the_same_window_branches_without_per_file_json() {
+    let options = "--start-us -2 --end-us -1 --unix-us-field-id 1";
+    let branches = plan_legacy_groups("branches", options);
+    let search = plan_legacy_groups("search", options);
+    assert!(branches.status.success() && search.status.success());
+    let prior: serde_json::Value = serde_json::from_slice(&branches.stdout).unwrap();
+    let plan: serde_json::Value = serde_json::from_slice(&search.stdout).unwrap();
+    assert_eq!(
+        plan,
+        serde_json::json!({
+            "full_scan": false,
+            "branches": prior["branches"],
+            "match_sql": "match(message, '[0-9]')",
+        })
+    );
+
+    let invalid = plan_legacy_pattern("search", "regex", "decoded", "(?=x)", "");
+    assert!(!invalid.status.success() && invalid.stdout.is_empty());
 }

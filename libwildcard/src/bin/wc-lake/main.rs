@@ -5,7 +5,7 @@
 //! wc-lake index   --column url --views raw,decoded,revdomain --snapshot-id N [--sequence-number N]
 //!                 [--field-id N] [--max-value-bytes 8192] --out idx.puffin LOCAL=LAKE_PATH...
 //! wc-lake index-groups --table-uuid UUID --column message --field-id N --guard id --guard-field-id N --out idx.puffin LOCAL=LAKE_PATH...
-//! wc-lake plan-groups idx.puffin --table-uuid UUID --column message --field-id N --guard FIELD --guard-field-id N [--guard-type int64|timestamp_us_utc] --kind K --view V --pattern P [--start-us START --end-us END [--unix-us-field-id N]] [--range-sql off|on|branches]
+//! wc-lake plan-groups idx.puffin --table-uuid UUID --column message --field-id N --guard FIELD --guard-field-id N [--guard-type int64|timestamp_us_utc] --kind K --view V --pattern P [--start-us START --end-us END [--unix-us-field-id N]] [--range-sql off|on|branches|search]
 //! wc-lake refresh-groups --out-dir NEW_DIRECTORY [--reuse-groups OLD.puffin] <index-groups options> LOCAL=IMMUTABLE_LAKE_PATH...
 //! wc-lake refresh-search --out-dir NEW_DIRECTORY [--reuse-groups OLD --reuse-identities OLD] <index-groups options> --identity-guard event_id --identity-guard-field-id N LOCAL=IMMUTABLE_LAKE_PATH...
 //! wc-lake refresh-identities [--reuse-identities OLD.puffin] <index-identities options> LOCAL=IMMUTABLE_LAKE_PATH...
@@ -263,15 +263,17 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 None => idx.plan(&binding, kind, pattern, view, budget),
             }
             .map_err(|e| e.to_string())?;
-            let mut value = serde_json::to_value(&plan).map_err(|e| e.to_string())?;
+            let plan_json = || serde_json::to_value(&plan).map_err(|e| e.to_string());
             use libwildcard::antalya::ranges::{RangeType, branch_predicates};
             let range_type = match binding.guard_type {
                 GuardType::Int64 => RangeType::Int64,
                 GuardType::TimestampUsUtc => RangeType::TimestampUsUtc,
             };
-            match a.get("range-sql").unwrap_or("off") {
-                "off" => {}
+            let mode = a.get("range-sql").unwrap_or("off");
+            let value = match mode {
+                "off" => plan_json()?,
                 "on" => {
+                    let mut value = plan_json()?;
                     for (i, file) in plan.files.iter().enumerate() {
                         let sql = match &file.ranges {
                             None => "1".into(),
@@ -284,18 +286,28 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                         };
                         value["files"][i]["range_sql"] = serde_json::Value::String(sql);
                     }
+                    value
                 }
-                "branches" => {
+                "branches" | "search" => {
                     let branches = branch_predicates(&binding.guard, range_type, &plan)
                         .map_err(|e| e.to_string())?;
-                    if branches == ["1"] {
-                        value["full_scan"] = true.into();
-                        value["files"] = serde_json::json!([]);
-                    }
+                    let full_scan = branches == ["1"];
+                    let mut value = if mode == "search" {
+                        let cols = ViewColumns::new(&binding.column).map_err(|e| e.to_string())?;
+                        let exact =
+                            libwildcard::antalya::column_predicate(&cols, kind, pattern, view)
+                                .map_err(|e| e.to_string())?;
+                        serde_json::json!({"full_scan": full_scan, "match_sql": exact})
+                    } else if full_scan {
+                        serde_json::json!({"full_scan": true, "files": []})
+                    } else {
+                        plan_json()?
+                    };
                     value["branches"] = serde_json::json!(branches);
+                    value
                 }
-                _ => return Err("--range-sql must be off, on or branches".into()),
-            }
+                _ => return Err("--range-sql must be off, on, branches or search".into()),
+            };
             println!(
                 "{}",
                 serde_json::to_string(&value).map_err(|e| e.to_string())?

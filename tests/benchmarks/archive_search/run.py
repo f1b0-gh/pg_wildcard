@@ -10,7 +10,6 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from hashlib import sha256
-from itertools import permutations
 from pathlib import Path
 from random import Random
 from statistics import median
@@ -43,8 +42,14 @@ END = datetime(2028, 3, 1, tzinfo=UTC)
 BUCKET = "wc-archive"
 BINDING_SCOPE = "fixture-reader/tenant-a"
 QUERY_SELECT = "id,msg,evidence,event_time,_path"
-ROUTES = ("file", "groups", "branches")
-ORDERS = tuple(permutations(ROUTES))
+# Each route occupies each position once and follows each other route once.
+ORDERS = (
+    ("file", "groups", "group_only", "branches"),
+    ("groups", "branches", "file", "group_only"),
+    ("branches", "group_only", "groups", "file"),
+    ("group_only", "file", "branches", "groups"),
+)
+ROUTES = ORDERS[0]
 
 
 def quote(text):
@@ -228,6 +233,28 @@ def benchmark(root, service, cli):
             where = (
                 f"tenant='a' AND event_time >= {endpoint(hunt.start)} AND event_time < {endpoint(hunt.end)}"
             )
+
+            def group_plan(mode):
+                result, _ = run_cli(
+                    "plan-groups",
+                    download(hunt.group_blob),
+                    *binding,
+                    *match,
+                    "--start-us",
+                    hunt.start,
+                    "--end-us",
+                    hunt.end,
+                    "--range-sql",
+                    mode,
+                )
+                return json.loads(result)
+
+            if route == "group_only":
+                plan = group_plan("search")
+                return " UNION ALL ".join(
+                    f"SELECT id,msg,evidence FROM events WHERE ({where}) AND ({plan['match_sql']}) AND ({branch})"
+                    for branch in plan["branches"]
+                )
             base, _ = run_cli(
                 "sql",
                 download(hunt.file_blob),
@@ -240,19 +267,7 @@ def benchmark(root, service, cli):
                 where,
             )
             if route == "branches":
-                response, _ = run_cli(
-                    "plan-groups",
-                    download(hunt.group_blob),
-                    *binding,
-                    *match,
-                    "--start-us",
-                    hunt.start,
-                    "--end-us",
-                    hunt.end,
-                    "--range-sql",
-                    "branches",
-                )
-                parts = json.loads(response)["branches"]
+                parts = group_plan("branches")["branches"]
                 return " UNION ALL ".join(
                     f"SELECT id,msg,evidence FROM ({base.rstrip(';')}) WHERE ({part})" for part in parts
                 )
@@ -264,16 +279,7 @@ def benchmark(root, service, cli):
                     and snapshot.current_snapshot().snapshot_id == hunt.snapshot
                 )
                 assert snapshot.schema().find_field("event_time").field_id == clock_id
-                plan, _ = run_cli(
-                    "plan-groups",
-                    download(hunt.group_blob),
-                    *binding,
-                    *match,
-                    "--start-us",
-                    hunt.start,
-                    "--end-us",
-                    hunt.end,
-                )
+                plan = group_plan("off")
                 bounds = {}
                 for task in snapshot.scan(snapshot_id=hunt.snapshot).plan_files():
                     f = task.file
@@ -286,7 +292,7 @@ def benchmark(root, service, cli):
                             pair = (lo, hi)
                     assert f.file_path not in bounds
                     bounds[f.file_path] = pair
-                guard = inventory_guard(json.loads(plan), bounds, hunt.start, hunt.end)
+                guard = inventory_guard(plan, bounds, hunt.start, hunt.end)
             return f"SELECT id,msg,evidence FROM ({base.rstrip(';')}) WHERE ({guard})"
 
         with server(root) as (engine, version):
@@ -372,11 +378,11 @@ def benchmark(root, service, cli):
                 )
                 assert sorted((r["id"], r["msg"], r["evidence"]) for r in data["data"]) == oracle
                 report["controls"].append({"case": case, "hits": len(oracle), "query_id": data["query_id"]})
-            for round_id in range(3):
+            for round_id in range(len(ORDERS)):
                 prepare.cache_clear()
                 for case, hunt, oracle in cases:
                     for step in range(3):
-                        order = ORDERS[(round_id + 3 * (service - 1) + 2 * step) % len(ORDERS)]
+                        order = ORDERS[(round_id + service - 1 + step) % len(ORDERS)]
                         for route in order:
                             run(route, hunt, oracle, case, round_id, step)
                 print("verified", service, round_id, flush=True)
@@ -396,23 +402,40 @@ def benchmark(root, service, cli):
 
 def summarize(report):
     samples = report["samples"]
-    assert len(samples) == len({r["query_id"] for r in samples}) == 81
     expected = {"monthly": 4, "appended": 6, "narrow": 16}
     assert {c["case"]: c["hits"] for c in report["controls"]} == expected
+    expected_keys = {
+        (case, route, round_id, step)
+        for case in expected
+        for route in ROUTES
+        for round_id in range(len(ORDERS))
+        for step in range(3)
+    }
+    indexed = {(r["case"], r["route"], r["round"], r["step"]): r for r in samples}
+    assert set(indexed) == expected_keys and len(samples) == len({r["query_id"] for r in samples}) == len(
+        indexed
+    )
     summary = [
-        "| Hunt | Route | Plan | Queries | Median ms | Parquet groups | Parquet requests | Parquet bytes |",
-        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
+        "| Hunt | Route | Plan cache | Queries | Median total ms | Median plan ms | Puffin bytes | Parquet groups | Parquet requests | Parquet bytes |",
+        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
-    baseline = {(r["case"], r["round"], r["step"]): r for r in samples if r["route"] == "file"}
+    file_size, group_size = (report["index"][name]["bytes"] for name in ("file", "groups"))
+    sidecar_bytes = {
+        "file": file_size,
+        "groups": file_size + group_size,
+        "branches": file_size + group_size,
+        "group_only": group_size,
+    }
     for r in samples:
-        assert r["hits"] == expected[r["case"]]
-        assert r["cache_hit"] == (r["step"] > 0)
-        if r["cache_hit"]:
-            assert not r["io"].get("puffin.bytes", 0)
-        else:
-            assert r["io"]["puffin.bytes"] >= report["index"]["file"]["bytes"]
-        if r["route"] == "branches":
-            ref = baseline[r["case"], r["round"], r["step"]]
+        case, route, round_id, step = (r[k] for k in ("case", "route", "round", "step"))
+        assert r["hits"] == expected[case]
+        assert r["cache_hit"] == (step > 0)
+        assert r["io"].get("puffin.bytes", 0) == (0 if step else sidecar_bytes[route])
+        if route == "group_only":
+            prior = indexed[case, "branches", round_id, step]
+            assert r["groups"] == prior["groups"]
+        if route == "branches":
+            ref = indexed[case, "file", round_id, step]
             if r["case"] == "narrow":
                 assert r["groups"] == ref["groups"] == 1
             else:
@@ -424,6 +447,8 @@ def summarize(report):
                 metrics = [
                     len(subset),
                     round(median(r["total_ms"] for r in subset), 1),
+                    round(median(r["plan_ms"] for r in subset), 2),
+                    median(r["io"].get("puffin.bytes", 0) for r in subset),
                     median(r["groups"] for r in subset),
                     median(r["io"].get("parquet.requests", 0) for r in subset),
                     median(r["io"].get("parquet.bytes", 0) for r in subset),
