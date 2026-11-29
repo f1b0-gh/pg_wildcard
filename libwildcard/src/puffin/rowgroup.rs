@@ -141,6 +141,22 @@ pub struct Plan {
     pub files: Vec<FileRanges>,
     pub full_scan: bool,
 }
+/// Consumer-declared event clock and its Iceberg field ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventTimeField {
+    TimestampUsUtc(i32),
+    /// The consumer's schema assigns Unix microsecond semantics to this Int64 field.
+    UnixMicroseconds(i32),
+}
+
+/// Half-open interval on the declared event clock, in signed Unix microseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EventTimeWindow {
+    pub field: EventTimeField,
+    pub start_us: i64,
+    pub end_us: i64,
+}
+
 #[derive(Clone, Copy)]
 pub struct PlanBudget {
     pub files: usize,
@@ -303,6 +319,44 @@ impl GroupIndex {
         view: View,
         budget: PlanBudget,
     ) -> Result<Plan, Error> {
+        self.plan_inner(binding, kind, pattern, view, None, budget)
+    }
+
+    /// Intersect gram candidates with the event window. Execute both exact
+    /// predicates for every admitted file, including unknown files and full scans.
+    pub fn plan_windowed(
+        &self,
+        binding: &Binding,
+        kind: Kind,
+        pattern: &str,
+        view: View,
+        window: EventTimeWindow,
+        budget: PlanBudget,
+    ) -> Result<Plan, Error> {
+        let clock = match window.field {
+            EventTimeField::TimestampUsUtc(id) => (GuardType::TimestampUsUtc, id),
+            EventTimeField::UnixMicroseconds(id) => (GuardType::Int64, id),
+        };
+        ensure(
+            clock == (binding.guard_type, binding.guard_field_id),
+            "event-time field or clock differs from guard binding",
+        )?;
+        ensure(
+            window.start_us < window.end_us,
+            "window start must precede end",
+        )?;
+        self.plan_inner(binding, kind, pattern, view, Some(window), budget)
+    }
+
+    fn plan_inner(
+        &self,
+        binding: &Binding,
+        kind: Kind,
+        pattern: &str,
+        view: View,
+        window: Option<EventTimeWindow>,
+        budget: PlanBudget,
+    ) -> Result<Plan, Error> {
         ensure(
             binding == &self.header.binding,
             "table/schema binding mismatch",
@@ -312,16 +366,10 @@ impl GroupIndex {
             files: Vec::new(),
             full_scan: true,
         };
-        if !candidates.used_index || self.header.files.len() > budget.files.min(31) {
+        if (!candidates.used_index && window.is_none())
+            || self.header.files.len() > budget.files.min(31)
+        {
             return Ok(scan());
-        }
-        let mut selected = vec![false; self.header.groups.len()];
-        for c in candidates.files {
-            let i = c
-                .path
-                .parse::<usize>()
-                .map_err(|_| Error::Invalid("group ordinal"))?;
-            *selected.get_mut(i).ok_or(Error::Invalid("group ordinal"))? = true;
         }
         let mut files: Vec<FileRanges> = self
             .header
@@ -332,15 +380,24 @@ impl GroupIndex {
                 ranges: Some(Vec::new()),
             })
             .collect();
-        for (g, chosen) in self.header.groups.iter().zip(selected) {
-            if chosen {
-                let f = &mut files[g.file as usize];
-                match g.bounds {
-                    None => f.ranges = None,
-                    Some(range) => {
-                        if let Some(r) = &mut f.ranges {
-                            r.push(range);
-                        }
+        for candidate in candidates.files {
+            let ordinal = candidate
+                .path
+                .parse::<usize>()
+                .map_err(|_| Error::Invalid("group ordinal"))?;
+            let group = self
+                .header
+                .groups
+                .get(ordinal)
+                .ok_or(Error::Invalid("group ordinal"))?;
+            let file = &mut files[group.file as usize];
+            match group.bounds {
+                None => file.ranges = None,
+                Some((lo, hi)) => {
+                    if window.is_none_or(|w| hi >= w.start_us && lo < w.end_us)
+                        && let Some(ranges) = &mut file.ranges
+                    {
+                        ranges.push((lo, hi));
                     }
                 }
             }
@@ -499,6 +556,8 @@ fn ensure(ok: bool, why: &'static str) -> Result<(), Error> {
 
 #[cfg(test)]
 mod tests {
+    mod window;
+
     use super::*;
     use crate::puffin::ngram::NgramIndexBuilder;
     fn binding() -> Binding {

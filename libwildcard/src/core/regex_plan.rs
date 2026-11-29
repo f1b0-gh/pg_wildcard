@@ -5,8 +5,8 @@
 //! concatenation, maximal runs of literal bytes become AND-ed literal grams;
 //! alternations become OR; optional parts and classes become `All`. It never
 //! produces false negatives. Bounded prefix/suffix extraction adds grams across
-//! finite alternatives and small classes; the original analysis remains the
-//! fallback when extraction cannot provide a useful necessary condition.
+//! finite alternatives and small classes. An otherwise unfiltered pattern can
+//! use a finite run of mandatory interior literals and classes.
 
 use regex_syntax::ParserBuilder;
 use regex_syntax::hir::literal::{ExtractKind, Extractor};
@@ -16,6 +16,10 @@ use thiserror::Error;
 use crate::core::grams;
 use crate::core::query::GramQuery;
 use crate::core::views::View;
+
+const MAX_CLASS_CHOICES: usize = 16;
+const MAX_ALTERNATIVES: usize = 32;
+const MAX_EXTRACTED_GRAMS: usize = 128;
 
 #[derive(Debug, Error)]
 pub enum PlanError {
@@ -47,11 +51,24 @@ pub(crate) fn plan_translated_regex(
         .build()
         .parse(pattern)
         .map_err(|e| PlanError::Syntax(e.to_string()))?;
-    Ok(GramQuery::and(vec![
-        walk(&hir, view),
-        boundary_query(&hir, view, ExtractKind::Prefix),
-        boundary_query(&hir, view, ExtractKind::Suffix),
-    ]))
+    Ok(hir_query(&hir, view))
+}
+
+fn hir_query(hir: &Hir, view: View) -> GramQuery {
+    let plan = literal_and_boundary_query(hir, view);
+    if plan.is_all() {
+        interior_query(hir, view).unwrap_or(GramQuery::All)
+    } else {
+        plan
+    }
+}
+
+fn literal_and_boundary_query(hir: &Hir, view: View) -> GramQuery {
+    GramQuery::and(vec![
+        walk(hir, view),
+        boundary_query(hir, view, ExtractKind::Prefix),
+        boundary_query(hir, view, ExtractKind::Suffix),
+    ])
 }
 
 /// Each match contains at least one of the extracted literals, including when
@@ -61,10 +78,10 @@ pub(crate) fn plan_translated_regex(
 fn boundary_query(hir: &Hir, view: View, kind: ExtractKind) -> GramQuery {
     let seq = Extractor::new()
         .kind(kind)
-        .limit_class(16)
+        .limit_class(MAX_CLASS_CHOICES)
         .limit_repeat(4)
         .limit_literal_len(64)
-        .limit_total(32)
+        .limit_total(MAX_ALTERNATIVES)
         .extract(hir);
     let Some(literals) = seq.literals() else {
         return GramQuery::All;
@@ -75,7 +92,7 @@ fn boundary_query(hir: &Hir, view: View, kind: ExtractKind) -> GramQuery {
         .iter()
         .map(|l| l.as_bytes().len().saturating_sub(2))
         .sum::<usize>()
-        > 128
+        > MAX_EXTRACTED_GRAMS
     {
         return GramQuery::All;
     }
@@ -85,6 +102,82 @@ fn boundary_query(hir: &Hir, view: View, kind: ExtractKind) -> GramQuery {
             .map(|l| lit_query(view, l.as_bytes(), false, false))
             .collect(),
     )
+}
+
+/// Traverse mandatory concatenations in match order. Captures preserve adjacency.
+/// A required repetition contains its body, but a neighbour need not touch a
+/// particular copy of that body. Start a fresh run on both sides of it.
+fn interior_query(hir: &Hir, view: View) -> Option<GramQuery> {
+    if hir.properties().minimum_len()? < 3 {
+        return None;
+    }
+    let mut pending = vec![(std::slice::from_ref(hir), false)];
+    let mut run = Vec::with_capacity(3);
+    // Charge frame exits too. Never enqueue a whole attacker-sized concatenation.
+    for _ in 0..256 {
+        let (nodes, reset_after) = pending.last_mut()?;
+        let Some((atom, tail)) = nodes.split_first() else {
+            if *reset_after {
+                run.clear();
+            }
+            pending.pop();
+            continue;
+        };
+        *nodes = tail;
+        match atom.kind() {
+            HirKind::Concat(parts) => pending.push((parts, false)),
+            HirKind::Capture(c) => pending.push((std::slice::from_ref(&c.sub), false)),
+            HirKind::Repetition(r) if r.min > 0 => {
+                run.clear();
+                pending.push((std::slice::from_ref(&r.sub), true));
+            }
+            _ => {
+                let Some(choices) = finite_atom_choices(atom) else {
+                    run.clear();
+                    continue;
+                };
+                run.push((atom, choices));
+                let min_bytes = run
+                    .iter()
+                    .map(|(h, _)| h.properties().minimum_len())
+                    .sum::<Option<usize>>()?;
+                if min_bytes < 3 {
+                    continue;
+                }
+                // Every atom contributes at least one byte, so at most three
+                // atoms enter this product. Expand once across the whole pattern.
+                let alternatives: usize = run.iter().map(|(_, n)| n).product();
+                let max_bytes = run
+                    .iter()
+                    .map(|(h, _)| h.properties().maximum_len())
+                    .sum::<Option<usize>>()?;
+                if alternatives <= MAX_ALTERNATIVES
+                    && alternatives * max_bytes <= 256
+                    && alternatives * (max_bytes - 2) <= MAX_EXTRACTED_GRAMS
+                {
+                    let fragment = Hir::concat(run.iter().map(|(h, _)| (*h).clone()).collect());
+                    return Some(boundary_query(&fragment, view, ExtractKind::Prefix));
+                }
+                run.remove(0);
+            }
+        }
+    }
+    None
+}
+
+/// Bound both the class range scan and the HIR later cloned for extraction.
+fn finite_atom_choices(atom: &Hir) -> Option<usize> {
+    let count = match atom.kind() {
+        HirKind::Literal(l) if (1..=3).contains(&l.0.len()) => 1,
+        HirKind::Class(Class::Unicode(c)) if c.ranges().len() <= MAX_CLASS_CHOICES => {
+            c.ranges().iter().map(|range| range.len()).sum()
+        }
+        HirKind::Class(Class::Bytes(c)) if c.ranges().len() <= MAX_CLASS_CHOICES => {
+            c.ranges().iter().map(|range| range.len()).sum()
+        }
+        _ => return None,
+    };
+    (1..=MAX_CLASS_CHOICES).contains(&count).then_some(count)
 }
 
 /// A single-position literal: plain literal bytes, or (in case-folding views)
@@ -188,7 +281,7 @@ fn walk(h: &Hir, view: View) -> GramQuery {
 mod tests {
     use super::*;
 
-    /// Diagnostic only: same parsed HIR, legacy analysis versus bounded analysis.
+    /// Diagnostic only: compare the three analyses on the same translated HIR.
     /// Run optimized, --ignored --nocapture. No wall-clock acceptance threshold.
     #[test]
     #[ignore = "manual planner-cost microbenchmark"]
@@ -202,33 +295,32 @@ mod tests {
             "^(ab|xy)[0-9]z$",
             "powershell.*encodedcommand",
             "[a-z]{6}",
+            r"\d+/v[12]/\d+",
+            r"\d+[a-h][i-p][q-x]\d+",
         ] {
-            let hir = ParserBuilder::new().build().parse(pattern).unwrap();
+            let translated = crate::core::re2::to_rust(pattern).unwrap();
+            let hir = ParserBuilder::new()
+                .utf8(false)
+                .build()
+                .parse(&translated)
+                .unwrap();
+            let mut analyses = [
+                ("literal", walk as fn(&Hir, View) -> GramQuery),
+                ("boundary", literal_and_boundary_query),
+                ("interior", hir_query),
+            ];
             for round in 0..4 {
-                for bounded in if round % 2 == 0 {
-                    [false, true]
-                } else {
-                    [true, false]
-                } {
+                for (name, analyze) in analyses {
                     let start = Instant::now();
                     for _ in 0..2000 {
-                        let old = walk(black_box(&hir), View::Raw);
-                        let plan = if bounded {
-                            GramQuery::and(vec![
-                                old,
-                                boundary_query(&hir, View::Raw, ExtractKind::Prefix),
-                                boundary_query(&hir, View::Raw, ExtractKind::Suffix),
-                            ])
-                        } else {
-                            old
-                        };
-                        black_box(plan);
+                        black_box(analyze(black_box(&hir), View::Raw));
                     }
                     println!(
-                        "pattern={pattern:?} bounded={bounded} round={round} ns_per_plan={}",
+                        "pattern={pattern:?} analysis={name} round={round} ns_per_plan={}",
                         start.elapsed().as_nanos() / 2000
                     );
                 }
+                analyses.reverse();
             }
         }
     }

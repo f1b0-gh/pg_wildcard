@@ -60,7 +60,14 @@ python3 libwildcard/tests/lake/iceberg_e2e.py libwildcard/target/debug/wc-lake \
 If `CARGO_TARGET_DIR` is set, use its `debug/wc-lake` path instead. The lake test
 creates its own table under the current directory, compares pruned and full
 results, checks append-after-index coverage, and corrupts a generated
-non-candidate file to prove the engine skips it. The optional scale fixture
+non-candidate file to prove the engine skips it. A second Iceberg v2 table checks
+windowed group guards against exact time and regex filters on three pinned
+snapshots. For the interior regex `\d+/v[12]/\d+`, the fixture checks which
+groups survive the time and gram tests, then compares exact hit IDs and duplicate
+counts. It checks that a match at the start is included and one at the end is
+excluded. It also covers a gram false positive, an overlong match, an append
+outside index coverage and a position delete in an indexed file after partition
+evolution. The optional scale fixture
 extends the local inventory to 10,000 paths (including empty historical files
 absent from the current snapshot); the test loads the CLI-exported server
 inventory and executes CLI-generated SQL. It checks stale generations, partial
@@ -68,6 +75,16 @@ loads, append preservation and physical skipping by fresh engines. It removes
 its temporary directory on success; failures retain it for inspection. Run from
 `.local/` with absolute executable/script paths to keep experiment artifacts
 there.
+
+The position-delete regression targets a file written under the current
+partition spec, with older-spec data still in the same snapshot. In a separate
+local Iceberg v2 fixture, both chDB 4.5.1 (ClickHouse 26.11.1.1) and native
+Antalya 26.8.34.20001 returned a deleted row in an unguarded scan when the
+target file used the original unpartitioned spec and the delete followed
+evolution to `days(event_time)`. The delete file contained the expected path
+and position. PyIceberg 0.12.0 omitted the row on the same pinned snapshot.
+Hunts requiring exact live-row membership on this layout need an engine
+qualified against an independent delete-aware reader.
 
 chDB validates the embedded engine version installed in the environment. For a
 specific Antalya build, also run the native fixture. The standalone helper

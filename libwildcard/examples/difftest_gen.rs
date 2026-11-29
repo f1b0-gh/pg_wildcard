@@ -668,6 +668,17 @@ fn main() {
         b"abc123x".to_vec(),
         b"abc456y".to_vec(),
         b"abc\nxxx".to_vec(),
+        b"42/v1/17".to_vec(),
+        b"42/v2/17".to_vec(),
+        b"42/v3/17".to_vec(),
+        b"/v2/17".to_vec(),
+        b"%34%32%2fV%32%2f17".to_vec(),
+        b"\xff42\n/v1/17\0".to_vec(),
+        b"42/\x002/17\xff".to_vec(),
+        "42/K2/17".as_bytes().to_vec(),
+        b"42/17".to_vec(),
+        b"42x/17".to_vec(),
+        b"4hpx7".to_vec(),
     ]);
     for _ in 0..300 {
         let n = (r.next() % 10) as usize;
@@ -782,6 +793,13 @@ fn main() {
         "(?i:k)xy",
         "(ab|)cd",
         "[ab]{2,4}c",
+        r"\d+/v[12]/\d+",
+        r"\d+.(?-s:/v)[12]/\d+",
+        r"\d+/\x00[12]/\d+",
+        r"\d+/(?i:k)[12]/\d+",
+        r"\d+(?:/v[12]|x)/\d+",
+        r"\d+(?:/v[12])?/\d+",
+        r"\d+[a-h][i-p][q-x]\d+",
     ] {
         for case_insensitive in [false, true] {
             patterns.push((Kind::Regex { case_insensitive }, pattern.into()));
@@ -807,9 +825,26 @@ fn main() {
                 );
             }
             preds.push(json!({"kind": kind.to_string(), "pattern": pat, "view": view.name(), "sql": sql, "expected": expected}));
-            if let Some(candidate) =
-                candidate_predicate(&cols.expr(view), *kind, pat, view).unwrap()
+            let candidate = candidate_predicate(&cols.expr(view), *kind, pat, view).unwrap();
+            if pat == r"\d+/v[12]/\d+"
+                && matches!(
+                    kind,
+                    Kind::Regex {
+                        case_insensitive: false
+                    }
+                )
+                && view == View::Raw
             {
+                let sql = candidate.as_ref().expect("mandatory interior version gram");
+                let admitted: Vec<_> = values
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, v)| v.windows(3).any(|w| w == b"/v1" || w == b"/v2"))
+                    .map(|(id, _)| id)
+                    .collect();
+                preds.push(json!({"kind": "interior candidates", "pattern": pat, "view": view.name(), "sql": sql, "expected": admitted}));
+            }
+            if let Some(candidate) = candidate {
                 preds.push(json!({"kind": format!("candidate+{}",kind), "pattern": pat, "view": view.name(), "sql": format!("({candidate}) AND ({sql})"), "expected": expected}));
             }
         }

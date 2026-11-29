@@ -7,6 +7,8 @@ Checks, on a real Iceberg table read by ClickHouse's Iceberg engine (chDB):
  2. pruned queries (`_path IN (...)`) return exactly the unpruned results;
  3. ClickHouse really skips non-candidate files: we corrupt one of them and the
     pruned query still succeeds, while the unpruned query fails.
+ 4. windowed row-group guards retain exact matches across append, partition
+    evolution and a position delete against an immutable file.
 
     pip install chdb "pyiceberg[sql-sqlite,pyarrow]"
     # Run from the libwildcard directory:
@@ -16,6 +18,7 @@ import csv, hashlib, io, json, os, random, shutil, struct, subprocess, sys, temp
 import pyarrow as pa
 from pyiceberg.catalog.sql import SqlCatalog
 from puffin_footer import read_footer
+from group_window import check_group_window
 from chdb import session
 
 wc_lake = sys.argv[1] if len(sys.argv) > 1 else "target/debug/wc-lake"
@@ -59,6 +62,7 @@ table_dir = tbl.location().removeprefix("file://")
 field_id = tbl.schema().find_field("url").field_id
 
 s = session.Session()
+check_group_window(cat, s, wc_lake, root)
 # what does ClickHouse report as _path for these files?
 ch_paths = sorted(r[0] for r in json.loads(s.query(f"SELECT DISTINCT _path FROM icebergLocal('{table_dir}')", "JSONCompact").data())["data"])
 def local(p): return p.removeprefix("file://")

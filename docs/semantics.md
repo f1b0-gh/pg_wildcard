@@ -144,6 +144,26 @@ produce disjunctions. Unsupported or over-budget analysis widens the plan.
 `wc_explain` displays it; `ALL` means that the pattern cannot prune candidates.
 View IDs are `raw=0`, `lower=1`, `decoded=2`, `revdomain=3`, `winpath=4`.
 
+When literals, prefixes and suffixes leave a regex at `ALL`, the planner looks
+inside mandatory concatenations for a short run of literals and finite character
+classes. For example, `\d+/v[12]/\d+` requires either `/v1` or `/v2` in the
+selected view. This excludes `42/v3/17`. `/v2/17` passes the gram test and fails
+the exact regex because it lacks the leading digits.
+
+For an event-time hunt, keep the half-open time predicate and the exact regex
+on each source. On MergeTree, compare the marks selected by the native time
+and scope filters with the marks left after adding the candidate predicate.
+A text index on the searched view can use an interior gram to skip additional
+marks. On Iceberg, compare Parquet row groups read on the same pinned snapshot.
+A lower row-level candidate count alone does not establish a storage saving.
+
+The interior pass visits up to 256 nodes and frame exits. It expands at most one
+run after checking its upper bounds of 32 alternatives, 256 literal bytes and
+128 trigram occurrences in total. A class may contribute at most 16 alternatives.
+Optional parts and alternations interrupt a run. A required repetition can
+contribute a run from within its body. When the pass finds no complete run within
+the limits, the plan stays at `ALL`.
+
 Every exact match must satisfy its candidate plan. A candidate is not a match:
 always retain the original exact predicate, including when using native
 candidate staging, Puffin file pruning or experimental group/identity guards.
