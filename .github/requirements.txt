@@ -5,5 +5,5 @@ chdb==4.5.1
 chdb-core==26.11.1
 pyiceberg[sql-sqlite,pyarrow,pyiceberg-core]==0.12.0
 # DayTransform uses the native partition transforms in the lake fixture.
-pyiceberg-core==0.10.1
+pyiceberg-core==0.11.0
 pyarrow==26.0.1
