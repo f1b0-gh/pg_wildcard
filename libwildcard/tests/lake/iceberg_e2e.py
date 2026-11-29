@@ -10,7 +10,7 @@ Checks, on a real Iceberg table read by ClickHouse's Iceberg engine (chDB):
  4. windowed row-group guards retain exact matches across append, partition
     evolution and a position delete against an immutable file.
 
-    pip install chdb "pyiceberg[sql-sqlite,pyarrow]"
+    # Install the Python dependencies described in tests/README.md.
     # Run from the libwildcard directory:
     cargo build --locked --features cold --bin wc-lake && python3 tests/lake/iceberg_e2e.py target/debug/wc-lake
 """

@@ -62,6 +62,7 @@ routes pass exact-pair checks; EXPLAIN uses row counts and identical-SQL COPY pr
 
 [Architecture](docs/architecture.md) · [Semantics](docs/semantics.md) ·
 [SQL API](docs/sql-api.md) · [Operations](docs/operations.md) ·
+[Archive file layout](docs/lake.md#hourly-weekly-and-monthly-archive-files) ·
 [Testing](docs/testing.md) · [Contributing](AGENTS.md)
 
 Apache-2.0 — [LICENSE](LICENSE) · [NOTICE](NOTICE).

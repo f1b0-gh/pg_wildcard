@@ -161,15 +161,15 @@ Apply the first matching rule.
 | Event date in UTC | Group files by |
 | --- | --- |
 | Today or yesterday | Hour |
-| Earlier in the current month | Calendar week, starting Monday and clipped to the start of the month |
-| Earlier months | Calendar month |
+| Earlier in the current month | Monday–Sunday week, clipped at the month boundary |
+| Remaining dates in earlier months | Calendar month |
 
 On March 1 of a leap year, February 29 stays hourly. On March 2 it joins the
 February monthly files. Split busy buckets at the writer's file-size target.
 Each output file must fit its Iceberg partition. A table partitioned by day
 needs a coarser partition spec for files that span several days.
 The [reference classifier](../tools/archive_layout.py) returns the tier and UTC
-bucket start for an admitted event.
+bucket start for an admitted event. See the [writer example](operations.md#archive-compaction).
 
 Publish late arrivals as appends. Replace immutable files in one Iceberg
 snapshot when compacting and replan if the targeted inputs or applicable deletes

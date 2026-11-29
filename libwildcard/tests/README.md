@@ -23,7 +23,7 @@ Create a Python 3 virtual environment and install the engine/test dependencies:
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python3 -m pip install chdb "pyiceberg[sql-sqlite,pyarrow]"
+python3 -m pip install chdb "pyiceberg[sql-sqlite,pyarrow,pyiceberg-core]"
 python3 -m unittest discover -s tests/lake -v
 ```
 
@@ -39,11 +39,15 @@ cargo build --locked --features cold --bin wc-lake
 python3 tests/lake/iceberg_e2e.py target/debug/wc-lake
 ```
 
-Use the corresponding paths under `CARGO_TARGET_DIR` if it is set. Differential
-tests compare Rust results with generated ClickHouse SQL. The lake test compares
-pruned and full scans, verifies newly appended files remain visible, and damages
-one generated non-candidate file to check actual skipping. It creates its own
-temporary table under the current directory and removes it on success.
+Use the corresponding paths under `CARGO_TARGET_DIR` if it is set. CI uses the
+[pinned Python requirements](https://github.com/f1b0-gh/pg_wildcard/blob/main/.github/requirements.txt).
+Differential tests compare Rust results with generated ClickHouse SQL.
+
+The lake fixture uses PyIceberg's native partition transforms to write
+time-partitioned files. It compares windowed guards with exact RE2 on three
+pinned snapshots, verifies newly appended files remain visible, and damages a
+generated non-candidate file to check actual skipping. It creates its temporary
+tables under the current directory and removes them on success.
 
 The optional native runner needs Docker and the exact image from
 [`differential/qualify_antalya.py`](differential/qualify_antalya.py) already

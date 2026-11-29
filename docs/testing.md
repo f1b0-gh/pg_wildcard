@@ -39,7 +39,7 @@ Use a Python virtual environment:
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python3 -m pip install chdb "pyiceberg[sql-sqlite,pyarrow]"
+python3 -m pip install -r .github/requirements.txt
 python3 -m unittest discover -s libwildcard/tests/lake -v
 ```
 
@@ -163,6 +163,10 @@ are explicit compatibility checks and do not qualify 18.6.
 python3 -m unittest discover -s tests/operations -v
 python3 tools/check_publication.py
 ```
+
+The operations unit tests check hourly precedence across month and year
+rollovers, Monday week starts, month clipping and UTC normalization for the
+[archive layout](lake.md#hourly-weekly-and-monthly-archive-files).
 
 Native operations checks use the companion's owned framed fixture; see
 [operations](operations.md). Fuzz targets have their own

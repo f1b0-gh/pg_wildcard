@@ -50,6 +50,11 @@ Unknown files and unindexed values remain candidates. Prefer
 an index; `wc-lake sql` uses that guard. `antalya::lake_query` with an explicit
 file list requires the caller to verify complete current coverage.
 
+In the source checkout, `GroupIndex::plan_windowed` can also prune row groups
+using a half-open event-time interval. Keep the original time and exact match
+predicates when applying its guard. The writer controls compaction and file
+sizes. See the project's [lake indexing and archive layout guide](https://github.com/f1b0-gh/pg_wildcard/blob/main/docs/lake.md).
+
 Wildcard indexes occupy their own Puffin files, separate from deletion vectors
 or other statistics. The execution engine applies Iceberg deletes. Indexing and
 query planning do not execute SQL, manage a server or establish permissions.
