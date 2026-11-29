@@ -152,6 +152,31 @@ the caller; it is not proof of catalog identity or completeness. Authenticate
 sidecars and inventories and retain the original source's delete handling,
 authorization restrictions and exact search predicate.
 
+## Hourly, weekly and monthly archive files
+
+For a writer or compactor using a month-partitioned Iceberg table, capture one
+UTC reference time per run and group events by their original event timestamps.
+Apply the first matching rule.
+
+| Event date in UTC | Group files by |
+| --- | --- |
+| Today or yesterday | Hour |
+| Earlier in the current month | Monday–Sunday week, clipped at the month boundary |
+| Remaining dates in earlier months | Calendar month |
+
+On March 1 of a leap year, February 29 stays hourly. On March 2 it joins the
+February monthly files. Split busy buckets at the writer's file-size target.
+Each output file must fit its Iceberg partition. A table partitioned by day
+needs a coarser partition spec for files that span several days.
+The [reference classifier](../tools/archive_layout.py) returns the tier and UTC
+bucket start for an admitted event. See the [writer example](operations.md#archive-compaction).
+
+Publish late arrivals as appends. Replace immutable files in one Iceberg
+snapshot when compacting and replan if the targeted inputs or applicable deletes
+change concurrently. Build sidecar coverage for the new paths. While coverage
+refreshes, keep new files eligible for the original time filter and exact RE2
+check. Retain the files and index coverage needed by hunts on older snapshots.
+
 ## Puffin contract
 
 The file-level blob type is `wildcard-ngram-v1`. It contains a `WCNG` header,
@@ -192,6 +217,34 @@ Group bindings include table UUID, search/guard column names and field IDs.
 `wildcard-rowgroup-v2`. Timestamp SQL guards support 1900–2299 UTC; out-of-range
 groups widen. `plan-groups --range-sql on` adds validated expressions, not a
 complete query.
+
+`GroupIndex::plan_windowed` and `wc-lake plan-groups` can intersect a pattern's
+candidate row groups with a half-open event-time interval. For a UTC microsecond
+timestamp, pass the authenticated event-time column and its Iceberg field ID as
+the guard. This example selects noon to 13:00 UTC on 1970-01-01.
+
+```sh
+wc-lake plan-groups groups.puffin --table-uuid "$TABLE_UUID" \
+  --column message --field-id 2 --guard event_time --guard-field-id 1 \
+  --guard-type timestamp_us_utc --start-us 43200000000 --end-us 46800000000 \
+  --kind regex --view raw --pattern 'target[0-9]' --range-sql on
+```
+
+Both endpoints are signed Unix microseconds and start must precede end. For
+an Int64 guard, pass `--unix-us-field-id ID` with the same guard field ID to
+declare that the field stores Unix microseconds. If the pattern supplies no
+grams, the time window alone can exclude groups. A selected group with unknown
+bounds keeps its entire file eligible.
+
+Apply the candidate guard together with the original `event_time >= start`,
+`event_time < end`, and exact pattern predicate in every query branch. The
+emitted ranges are inclusive group bounds and may extend beyond the window.
+Retain unknown files from the pinned snapshot. With a missing or invalid
+sidecar, or a `full_scan` response after a budget fallback, run those exact
+filters across all admitted files. Read through Iceberg so the engine applies
+deletes and the snapshot's partition specs. The [old-spec position-delete
+fixture](testing.md#clickhouse-parity-and-the-lake) documents a reader limitation
+that also affects unguarded scans on two tested engine builds.
 
 Sparse identity construction requires a UTF-8 guard and writes
 `wildcard-sparse-identity-v2`; readers also accept v1. `plan-identities

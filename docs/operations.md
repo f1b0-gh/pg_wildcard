@@ -9,6 +9,26 @@ production deployment. Protect the report: it contains the selected table's
 schema metadata, although no authentication fields, raw DDL, data values,
 policy expressions or server error text are printed.
 
+## Archive compaction
+
+Writers that use the [archive file layout](lake.md#hourly-weekly-and-monthly-archive-files)
+capture one UTC reference time for the entire run. The example below can be run
+from the repository root. On March 1 the previous day's event still belongs to
+its hourly bucket.
+
+```python
+from datetime import datetime, timezone
+from tools.archive_layout import archive_bucket
+
+event = datetime(2028, 2, 29, 23, 45, tzinfo=timezone.utc)
+as_of = datetime(2028, 3, 1, 12, tzinfo=timezone.utc)
+tier, start = archive_bucket(event, as_of)  # "hour", 2028-02-29 23:00 UTC
+```
+
+The writer groups by both returned values, applies its target file size, and
+commits replacements to Iceberg. A hunt keeps its original half-open time
+filter and exact RE2 check across all file layouts.
+
 ## Reproducible preparation
 
 Use the repository's pinned Rust toolchain and lockfiles. Build the maintained

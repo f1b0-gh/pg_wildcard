@@ -5,7 +5,7 @@
 //! wc-lake index   --column url --views raw,decoded,revdomain --snapshot-id N [--sequence-number N]
 //!                 [--field-id N] [--max-value-bytes 8192] --out idx.puffin LOCAL=LAKE_PATH...
 //! wc-lake index-groups --table-uuid UUID --column message --field-id N --guard id --guard-field-id N --out idx.puffin LOCAL=LAKE_PATH...
-//! wc-lake plan-groups idx.puffin --table-uuid UUID --column message --field-id N --guard id --guard-field-id N --kind K --view V --pattern P
+//! wc-lake plan-groups idx.puffin --table-uuid UUID --column message --field-id N --guard FIELD --guard-field-id N [--guard-type int64|timestamp_us_utc] --kind K --view V --pattern P [--start-us START --end-us END [--unix-us-field-id N]]
 //! wc-lake refresh-groups --out-dir NEW_DIRECTORY [--reuse-groups OLD.puffin] <index-groups options> LOCAL=IMMUTABLE_LAKE_PATH...
 //! wc-lake refresh-search --out-dir NEW_DIRECTORY [--reuse-groups OLD --reuse-identities OLD] <index-groups options> --identity-guard event_id --identity-guard-field-id N LOCAL=IMMUTABLE_LAKE_PATH...
 //! wc-lake refresh-identities [--reuse-identities OLD.puffin] <index-identities options> LOCAL=IMMUTABLE_LAKE_PATH...
@@ -37,6 +37,7 @@ use libwildcard::antalya::ViewColumns;
 use libwildcard::core::View;
 use libwildcard::core::verify::Kind;
 use libwildcard::lake::{DataFile, export_pg, index_parquet};
+use libwildcard::puffin::rowgroup::{Binding, EventTimeField, EventTimeWindow, GuardType};
 use libwildcard::puffin::{IndexInfo, read_first_index, set_statistics_update, write_index};
 
 fn usage() -> ExitCode {
@@ -64,7 +65,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
     while i < args.len() {
         if let Some(k) = args[i].strip_prefix("--") {
             let v = args.get(i + 1).ok_or(format!("--{k} needs a value"))?;
-            opt.insert(k.to_string(), v.clone());
+            if opt.insert(k.to_string(), v.clone()).is_some()
+                && matches!(k, "start-us" | "end-us" | "unix-us-field-id")
+            {
+                return Err(format!("duplicate --{k}"));
+            }
             i += 2;
         } else {
             pos.push(args[i].clone());
@@ -142,8 +147,8 @@ fn read_file_limited(path: &str, limit: usize) -> Result<Vec<u8>, String> {
     }
 }
 
-fn group_binding(a: &Args) -> Result<libwildcard::puffin::rowgroup::Binding, String> {
-    Ok(libwildcard::puffin::rowgroup::Binding {
+fn group_binding(a: &Args) -> Result<Binding, String> {
+    Ok(Binding {
         table_uuid: a.get("table-uuid")?.into(),
         column: a.get("column")?.into(),
         guard: a.get("guard")?.into(),
@@ -151,6 +156,30 @@ fn group_binding(a: &Args) -> Result<libwildcard::puffin::rowgroup::Binding, Str
         guard_field_id: a.num("guard-field-id", -1)?,
         guard_type: a.get("guard-type").unwrap_or("int64").parse()?,
     })
+}
+
+fn group_window(a: &Args, binding: &Binding) -> Result<Option<EventTimeWindow>, String> {
+    let integer_field = a.opt.get("unix-us-field-id");
+    let (start, end) = match (a.opt.get("start-us"), a.opt.get("end-us")) {
+        (Some(start), Some(end)) => (start, end),
+        (None, None) if integer_field.is_none() => return Ok(None),
+        _ => return Err("a window requires both --start-us and --end-us".into()),
+    };
+    let field = match (binding.guard_type, integer_field) {
+        (GuardType::TimestampUsUtc, None) => EventTimeField::TimestampUsUtc(binding.guard_field_id),
+        (GuardType::Int64, Some(id)) => {
+            EventTimeField::UnixMicroseconds(id.parse().map_err(|_| "invalid --unix-us-field-id")?)
+        }
+        (GuardType::Int64, None) => return Err("Int64 windows require --unix-us-field-id".into()),
+        (GuardType::TimestampUsUtc, Some(_)) => {
+            return Err("--unix-us-field-id requires an Int64 guard".into());
+        }
+    };
+    Ok(Some(EventTimeWindow {
+        field,
+        start_us: start.parse().map_err(|_| "invalid --start-us")?,
+        end_us: end.parse().map_err(|_| "invalid --end-us")?,
+    }))
 }
 
 fn run(cmd: &str, a: &Args) -> Result<(), String> {
@@ -224,15 +253,16 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let path = a.pos.first().ok_or("missing file")?;
             let bytes = read_index_file(path)?;
             let idx = GroupIndex::read(&bytes).map_err(|e| e.to_string())?;
-            let plan = idx
-                .plan(
-                    &group_binding(a)?,
-                    a.get("kind")?.parse()?,
-                    a.get("pattern")?,
-                    a.get("view")?.parse()?,
-                    PlanBudget::default(),
-                )
-                .map_err(|e| e.to_string())?;
+            let binding = group_binding(a)?;
+            let kind = a.get("kind")?.parse()?;
+            let view = a.get("view")?.parse()?;
+            let pattern = a.get("pattern")?;
+            let budget = PlanBudget::default();
+            let plan = match group_window(a, &binding)? {
+                Some(window) => idx.plan_windowed(&binding, kind, pattern, view, window, budget),
+                None => idx.plan(&binding, kind, pattern, view, budget),
+            }
+            .map_err(|e| e.to_string())?;
             let mut value = serde_json::to_value(&plan).map_err(|e| e.to_string())?;
             match a.get("range-sql").unwrap_or("off") {
                 "off" => {}

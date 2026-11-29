@@ -634,6 +634,82 @@ mod tests {
     }
 
     #[test]
+    fn required_interior_class_filters_versions_before_exact_recheck() {
+        let m = Matcher::regex(r"\d+/v[12]/\d+", View::Raw, false).unwrap();
+        for (value, candidate, exact) in [
+            (b"42/v1/17".as_slice(), true, true),
+            (b"42/v2/17", true, true),
+            (b"42/v3/17", false, false),
+            (b"/v2/17", true, false),
+        ] {
+            assert_eq!(m.is_match(value), exact);
+            assert_eq!(
+                m.plan.eval_sorted(&value_grams(View::Raw, value)),
+                candidate,
+                "{value:?} with {}",
+                m.plan
+            );
+        }
+    }
+
+    #[test]
+    fn interior_plans_admit_required_runs_and_optional_witnesses() {
+        for (pattern, view, witness) in [
+            (
+                r"\d+/v[12]/\d+",
+                View::Decoded,
+                b"%34%32%2FV%32%2f17".as_slice(),
+            ),
+            (r"\d+.(?-s:/v)[12]/\d+", View::Raw, b"\xff42\n/v1/17\0"),
+            (r"\d+/\x00[12]/\d+", View::Raw, b"42/\x002/17\xff"),
+            (r"\d+/(?i:k)[12]/\d+", View::Raw, "42/K1/17".as_bytes()),
+            (r"\d+(/v[12]){1,2}/\d+", View::Raw, b"42/v2/v1/17"),
+            (r"\d+(/v)[12]/\d+", View::Raw, b"42/v2/17"),
+            (r"\d+(?:/v[12])?/\d+", View::Raw, b"42/17"),
+            (r"\d+(?:/v[12]|x)/\d+", View::Raw, b"42x/17"),
+            (r"\d+abx?c\d+", View::Raw, b"42abxc17"),
+        ] {
+            let m = Matcher::regex(pattern, view, false).unwrap();
+            assert!(m.is_match(witness), "{pattern:?} on {witness:?}");
+            assert!(
+                m.plan.eval_sorted(&value_grams(view, &view.apply(witness))),
+                "{pattern:?} with {}",
+                m.plan
+            );
+        }
+    }
+
+    #[test]
+    fn interior_product_and_visit_limits_preserve_every_alternative() {
+        // Exactly 32 variants must include the last entry in each class.
+        let m = Matcher::regex(r"\d+[ab][0-3][w-z]\d+", View::Raw, false).unwrap();
+        assert!(!m.plan.eval_sorted(&value_grams(View::Raw, b"42b4z17")));
+        for a in b"ab" {
+            for b in b"0123" {
+                for c in b"wxyz" {
+                    let witness = [b'4', *a, *b, *c, b'7'];
+                    assert!(m.is_match(&witness));
+                    assert!(
+                        m.plan.eval_sorted(&value_grams(View::Raw, &witness)),
+                        "{}",
+                        m.plan
+                    );
+                }
+            }
+        }
+        for (pattern, witness) in [
+            (r"\d+[a-h][i-p][q-x]\d+".to_owned(), b"4hpx7".as_slice()),
+            (r"\d+[aé][b界][cdefghi𐀀]\d+".to_owned(), "4é界𐀀7".as_bytes()),
+            (r"\d+[aé][bé][cdefghi界]\d+".to_owned(), "4éé界7".as_bytes()),
+            (format!(r"\d+{}/v[12]/\d+", "a?b?".repeat(256)), b"4/v2/7"),
+        ] {
+            let m = Matcher::regex(&pattern, View::Raw, false).unwrap();
+            assert!(m.is_match(witness));
+            assert!(m.plan.is_all(), "over-budget plan {}", m.plan);
+        }
+    }
+
+    #[test]
     fn finite_regex_expansion_never_misses() {
         let mut r = Rng(0x2026_1115_00ab_cdef);
         // Pair each fragment with a witness, so generated branches actually
@@ -653,6 +729,12 @@ mod tests {
             ("[éK]x", "Kx"),
             ("(?i:k)xy", "Kxy"),
             ("(?i:cmd)", "CMD"),
+            (r"\d+/v[12]/\d+", "42/v1/17"),
+            (r"\d+/(?i:k)[12]/\d+", "42/K2/17"),
+            (r"\d+.(?-s:/v)[12]/\d+", "42\n/v1/17"),
+            (r"\d+/\x00[12]/\d+", "42/\0\x31/17"),
+            (r"\d+(?:/v[12])?/\d+", "42/17"),
+            (r"\d+[a-h][i-p][q-x]\d+", "4hpx7"),
             (
                 "x{80}",
                 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
