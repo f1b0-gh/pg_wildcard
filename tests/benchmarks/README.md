@@ -739,18 +739,30 @@ comparing cache implementations. Never run builds or tests during timing.
 
 Run the **Benchmark evidence** workflow with the `archive-search` suite for the
 revision under test. Two GitHub-hosted runners start digest-pinned Antalya and
-RustFS containers and build `wc-lake` in release mode. They compare file-level
-pruning, a snapshot-wide time predicate, and two disjoint-branch routes. One
-uses both file and row-group sidecars. The other uses the row-group sidecar
-alone with `plan-groups --range-sql search`. Each runner checks full
-RE2 hits, including their evidence and duplicate multiplicity, on both the
-indexed snapshot and a snapshot with a late append. A narrow time window
-provides a control. Each hunt gets four rounds with balanced route order, one
-plan-cache miss and two hits per route per round. The raw JSON records query
-IDs, planning and total latency, row groups, and S3 requests and bytes.
-Timings are informational. The job verifies sidecar bytes for every plan-cache
-miss and hit, and equal row-group reads for both disjoint-branch routes on
-this fixture.
+RustFS containers and build `wc-lake` in release mode. The native route sends
+the original tenant, time and exact RE2 predicates directly to Antalya. Five
+indexed routes use the file index, a snapshot-wide time predicate, disjoint
+branches built from both sidecars or the group sidecar alone, and group branches
+with an extra check of coverage against the pinned Iceberg inventory. Only
+the last route can omit the unknown-path branch after proving it is empty.
+
+Each of the three patterns (rare with mandatory grams, common with grams and
+gram-free) runs at 6 min 24 s, one day and one month. Two additional monthly
+cases have identical indexed files, duplicate and late hits, and equally sized
+uncovered files whose timestamps span either 24 seconds or almost a month.
+Across six balanced rounds the runner measures a first request, an exact repeat
+and a 24-second window shift. Each route checks the full multiset of original
+IDs, messages and evidence against the source rows. The S3 proxy verifies zero
+sidecar or descriptor requests for native execution and exact plan reuse.
+The raw JSON includes query IDs, end-to-end latency, planning and sidecar
+fetch time, row groups and response bytes. The caller supplies its admitted
+snapshot and the digest of an authenticated descriptor. Indexed plan misses
+include descriptor discovery over S3. All timings use a running loopback store.
+
+The held-out layout trial replays the same corpus on day-partitioned and
+hourly/weekly/monthly file layouts, including stale coverage after an append.
+The workflow also records the known mixed-partition-spec position-delete writer
+defect on the pinned official ClickHouse and Antalya builds.
 
 ```sh
 gh workflow run benchmark-evidence.yml --ref <branch> -f suite=archive-search

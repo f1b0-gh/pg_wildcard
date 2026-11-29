@@ -65,9 +65,52 @@ jobs:
             --wc-lake libwildcard/target/release/wc-lake --service "$SERVICE" \
             --output "$RUNNER_TEMP/archive-search"
           cat "$RUNNER_TEMP/archive-search/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare daily and age-tiered archive layouts
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          python3 -u tests/benchmarks/archive_search/layout_trial.py \
+            --wc-lake libwildcard/target/release/wc-lake --service "$SERVICE" \
+            --output "$RUNNER_TEMP/archive-search"
+          cat "$RUNNER_TEMP/archive-search/layout-summary.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: archive-search-service-${{ matrix.service }}
           path: ${{ runner.temp }}/archive-search
+          if-no-files-found: warn
+
+  delete-writer:
+    if: inputs.suite == 'archive-search'
+    name: Reproduce the pinned ${{ matrix.engine }} delete-writer defect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: ClickHouse
+            image: clickhouse/clickhouse-server@sha256:2b0d0d5d8790147d09f31d86501d17c8ee398fa8f9eedd27d1048e81ed1ec673
+          - engine: Antalya
+            image: altinityinfra/clickhouse-server@sha256:0989fbcd21552463cff9ef8d7a44bd2213a2c8e1879816f856a744a14b28e77a
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Check target file, position, partition scope and live IDs
+        env:
+          WRITER_IMAGE: ${{ matrix.image }}
+        run: |
+          python3 -m pip install -r .github/requirements.txt
+          docker pull "$WRITER_IMAGE"
+          python3 libwildcard/tests/lake/position_delete_scope.py --server-image "$WRITER_IMAGE" \
+            --expect-known-defect --output "$RUNNER_TEMP/delete-scope.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: delete-scope-${{ matrix.engine }}
+          path: ${{ runner.temp }}/delete-scope.json
           if-no-files-found: warn

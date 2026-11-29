@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from hashlib import sha256
+from itertools import product
 from pathlib import Path
 from random import Random
 from statistics import median
@@ -20,6 +21,7 @@ import pyarrow.parquet as pq
 from native import IMAGE as ANTALYA_IMAGE
 from native import execute, server
 from pyiceberg.catalog.sql import SqlCatalog
+from pyiceberg.io.pyarrow import parquet_file_to_data_file
 from pyiceberg.table import StaticTable
 from pyiceberg.transforms import MonthTransform
 from store import IMAGE as STORAGE_IMAGE
@@ -42,14 +44,11 @@ END = datetime(2028, 3, 1, tzinfo=UTC)
 BUCKET = "wc-archive"
 BINDING_SCOPE = "fixture-reader/tenant-a"
 QUERY_SELECT = "id,msg,evidence,event_time,_path"
-# Each route occupies each position once and follows each other route once.
-ORDERS = (
-    ("file", "groups", "group_only", "branches"),
-    ("groups", "branches", "file", "group_only"),
-    ("branches", "group_only", "groups", "file"),
-    ("group_only", "file", "branches", "groups"),
-)
-ROUTES = ORDERS[0]
+PATTERNS = {"rare": PATTERN, "common": "common", "gram_free": "[QZ][0-9]"}
+ROUTES = ("native", "file", "groups", "group_only", "branches", "coverage_check")
+# An even Williams design balances position and predecessor across rounds.
+ORDERS = tuple(tuple(ROUTES[(i + j) % 6] for j in (0, 1, 5, 2, 4, 3)) for i in range(6))
+STEPS = ("first", "repeat", "shift")
 
 
 def quote(text):
@@ -101,14 +100,14 @@ def fixture(root, store):
     with table.update_spec() as edit:
         edit.add_field("event_time", MonthTransform(), "event_month")
     schema = table.schema().as_arrow()
-    matches, narrow, files = [], [], []
+    original, files = [], []
     rng = Random(9001)
 
-    def write(path, rows):
+    def write(path, rows, compression="zstd"):
         pq.write_table(
             pa.Table.from_pylist(rows, schema=schema),
             path,
-            compression="zstd",
+            compression=compression,
             row_group_size=GROUP_ROWS,
             use_dictionary=["tenant"],
             write_statistics=True,
@@ -123,9 +122,13 @@ def fixture(root, store):
         rows = []
         for offset in range(ROWS_PER_FILE):
             seq = i * ROWS_PER_FILE + offset
-            msg = "common " + rng.randbytes(10).hex()
+            msg = ("common " if offset % 64 == 0 else "event ") + rng.randbytes(10).hex()
+            if seq == 2:
+                msg = "early Q7 9/v1/33"
+            if seq == 3:
+                msg = "decoy /v2/17"
             if i < 5 and offset == (i + 2) * GROUP_ROWS + 6:
-                msg = "alert 42/v2/19"
+                msg = "alert Z2 42/v2/19"
             if i == 6 and offset == 1800:
                 msg = "/v1/34"
             tenant = "b" if offset == 2 * GROUP_ROWS + 6 and i == 0 else "a"
@@ -136,21 +139,41 @@ def fixture(root, store):
                 "msg": msg,
                 "evidence": rng.randbytes(576).hex(),
             }
-            if tenant == "a" and re.search(PATTERN, msg):
-                matches.append(row)
-            if seq < 16:
-                narrow.append(row)
+            original.append(row)
             rows.append(row)
         path = root / f"part-{i}.parquet"
         files.append((path, write(path, rows)))
     table.add_files([uri for _, uri in files])
-    first = (table.metadata_location, table.current_snapshot().snapshot_id)
-    duplicate = matches[0].copy()
-    later = dict(duplicate, id=-8, event_time=END - timedelta(seconds=1), msg="late 77/v1/42")
-    late_path = root / "late.parquet"
-    table.add_files([write(late_path, [duplicate, later])])
-    second = (table.metadata_location, table.current_snapshot().snapshot_id)
-    return table, files, (first, second), (matches, [*matches, duplicate, later]), narrow
+
+    def snapshot():
+        return table.metadata_location, table.current_snapshot().snapshot_id
+
+    snapshots = {"indexed": snapshot()}
+    extras = {"indexed": []}
+    duplicate = next(r for r in original if r["id"] > ROWS_PER_FILE and re.search(PATTERN, r["msg"]))
+    later = dict(duplicate, id=-8, msg="late Q8 77/v1/42")
+    tight_uri = None
+    sizes = []
+    for name, tick in (
+        ("tight", duplicate["event_time"] + timedelta(seconds=24)),
+        ("wide", END - timedelta(seconds=1)),
+    ):
+        extra = [duplicate, dict(later, event_time=tick)]
+        path = root / (name + ".parquet")
+        uri = write(path, extra, compression="NONE")
+        sizes.append(path.stat().st_size)
+        if name == "tight":
+            table.add_files([uri])
+            tight_uri = uri
+        else:
+            (target,) = (t.file for t in table.scan().plan_files() if t.file.file_path == tight_uri)
+            with table.transaction() as tx, tx.update_snapshot().overwrite() as rewrite:
+                rewrite.delete_data_file(target)
+                rewrite.append_data_file(parquet_file_to_data_file(table.io, table.metadata, uri))
+        snapshots[name] = snapshot()
+        extras[name] = extra
+    assert sizes[0] == sizes[1], sizes
+    return table, files, snapshots, original, extras, sizes[0]
 
 
 @dataclass(frozen=True)
@@ -159,11 +182,20 @@ class Hunt:
     uuid: str
     metadata: str
     snapshot: int
-    file_blob: str
-    group_blob: str
+    descriptor: str
     start: int
     end: int
     pattern: str
+
+
+def expected(rows, hunt):
+    return sorted(
+        (r["id"], r["msg"], r["evidence"])
+        for r in rows
+        if r["tenant"] == "a"
+        and hunt.start <= us(r["event_time"]) < hunt.end
+        and re.search(hunt.pattern, r["msg"])
+    )
 
 
 def benchmark(root, service, cli):
@@ -174,8 +206,8 @@ def benchmark(root, service, cli):
 
     report = {"service": service, "samples": [], "image": ANTALYA_IMAGE, "storage_image": STORAGE_IMAGE}
     with storage() as store:
-        table, files, snapshots, expected, narrow = fixture(root, store)
-        sid = snapshots[0][1]
+        table, files, snapshots, original, extras, append_bytes = fixture(root, store)
+        sid = snapshots["indexed"][1]
         fields = table.schema()
         search_id = fields.find_field("msg").field_id
         clock_id = fields.find_field("event_time").field_id
@@ -206,8 +238,16 @@ def benchmark(root, service, cli):
                 out.write(data)
             blobs[name] = digest
             costs[name] = {"bytes": len(data), "build_ms": elapsed}
+        descriptor_data = json.dumps(
+            {"uuid": table_uuid, "binding": binding, "blobs": blobs, "indexed_snapshot": sid}
+        ).encode()
+        descriptor_digest = sha256(descriptor_data).hexdigest()
+        with fs.open_output_stream(f"{BUCKET}/indexes/{descriptor_digest}.descriptor") as out:
+            out.write(descriptor_data)
         report.update(
             index=costs,
+            uncovered_file_bytes=append_bytes,
+            descriptor_bytes=len(descriptor_data),
             parquet_bytes=sum(p.stat().st_size for p, _ in files),
             group_count=12 * len(files),
             rows=ROWS_PER_FILE * len(files),
@@ -216,28 +256,68 @@ def benchmark(root, service, cli):
             cli_sha256=sha256(cli.read_bytes()).hexdigest(),
         )
 
-        def download(digest):
-            key = f"{BUCKET}/indexes/{digest}.puffin"
+        def fetch(digest, suffix):
+            key = f"{BUCKET}/indexes/{digest}.{suffix}"
             with reads.open_input_file(key) as obj:
                 assert obj.size() <= 16 << 20
                 data = obj.read()
             assert sha256(data).hexdigest() == digest
-            path = root / ("read-" + digest + ".puffin")
-            path.write_bytes(data)
-            return path
+            return data
 
-        @lru_cache(maxsize=8)
+        def inventory(hunt):
+            snapshot = StaticTable.from_metadata(hunt.metadata, properties=store.properties(True))
+            assert (
+                str(snapshot.metadata.table_uuid) == hunt.uuid
+                and snapshot.current_snapshot().snapshot_id == hunt.snapshot
+            )
+            assert snapshot.schema().find_field("event_time").field_id == clock_id
+            assert snapshot.schema().find_field("msg").field_id == search_id
+            bounds = {}
+            for task in snapshot.scan(snapshot_id=hunt.snapshot).plan_files():
+                f = task.file
+                lower = (f.lower_bounds or {}).get(clock_id)
+                upper = (f.upper_bounds or {}).get(clock_id)
+                pair = None
+                if lower and upper and len(lower) == len(upper) == 8:
+                    lo, hi = (int.from_bytes(v, "little", signed=True) for v in (lower, upper))
+                    if lo <= hi:
+                        pair = (lo, hi)
+                assert f.file_path not in bounds
+                bounds[f.file_path] = pair
+            return bounds
+
+        @lru_cache(maxsize=len(ROUTES))
         def prepare(route, hunt):
-            assert hunt.scope == BINDING_SCOPE and hunt.uuid == table_uuid
+            assert (
+                hunt.scope == BINDING_SCOPE and hunt.uuid == table_uuid and hunt.pattern in PATTERNS.values()
+            )
             match = ["--kind", "regex", "--view", "raw", "--pattern", hunt.pattern]
             where = (
                 f"tenant='a' AND event_time >= {endpoint(hunt.start)} AND event_time < {endpoint(hunt.end)}"
             )
+            exact = f"match(msg, {quote(hunt.pattern)})"
+            select = f"SELECT id,msg,evidence FROM events WHERE ({where}) AND ({exact})"
+            costs = {"sidecar_ms": 0.0, "descriptor_ms": 0.0}
+            if route == "native":
+                return select, costs
+            start = perf_counter()
+            descriptor = json.loads(fetch(hunt.descriptor, "descriptor"))
+            assert descriptor["uuid"] == hunt.uuid and descriptor["binding"] == binding
+            costs["descriptor_ms"] = (perf_counter() - start) * 1000
+
+            def download(name):
+                digest = descriptor["blobs"][name]
+                start = perf_counter()
+                data = fetch(digest, "puffin")
+                path = root / (digest + ".puffin")
+                path.write_bytes(data)
+                costs["sidecar_ms"] += (perf_counter() - start) * 1000
+                return path
 
             def group_plan(mode):
                 result, _ = run_cli(
                     "plan-groups",
-                    download(hunt.group_blob),
+                    download("groups"),
                     *binding,
                     *match,
                     "--start-us",
@@ -249,15 +329,23 @@ def benchmark(root, service, cli):
                 )
                 return json.loads(result)
 
-            if route == "group_only":
-                plan = group_plan("search")
-                return " UNION ALL ".join(
-                    f"SELECT id,msg,evidence FROM events WHERE ({where}) AND ({plan['match_sql']}) AND ({branch})"
-                    for branch in plan["branches"]
-                )
+            if route in ("group_only", "coverage_check"):
+                if route == "group_only":
+                    plan = group_plan("search")
+                    assert plan["match_sql"] == exact
+                    parts = plan["branches"]
+                else:
+                    plan = group_plan("branches")
+                    parts = plan["branches"]
+                    bounded = {f["path"] for f in plan["files"] if f["ranges"] is not None}
+                    if not plan["full_scan"] and inventory(hunt).keys() <= bounded:
+                        # The public branch contract places the unlisted-path fallback first.
+                        assert parts[0].startswith("_path NOT IN (")
+                        parts = parts[1:] or ["0"]
+                return " UNION ALL ".join(f"{select} AND ({part})" for part in parts), costs
             base, _ = run_cli(
                 "sql",
-                download(hunt.file_blob),
+                download("file"),
                 *match,
                 "--select",
                 QUERY_SELECT,
@@ -270,30 +358,11 @@ def benchmark(root, service, cli):
                 parts = group_plan("branches")["branches"]
                 return " UNION ALL ".join(
                     f"SELECT id,msg,evidence FROM ({base.rstrip(';')}) WHERE ({part})" for part in parts
-                )
+                ), costs
             guard = "1"
             if route == "groups":
-                snapshot = StaticTable.from_metadata(hunt.metadata, properties=store.properties(True))
-                assert (
-                    str(snapshot.metadata.table_uuid) == hunt.uuid
-                    and snapshot.current_snapshot().snapshot_id == hunt.snapshot
-                )
-                assert snapshot.schema().find_field("event_time").field_id == clock_id
-                plan = group_plan("off")
-                bounds = {}
-                for task in snapshot.scan(snapshot_id=hunt.snapshot).plan_files():
-                    f = task.file
-                    lower = (f.lower_bounds or {}).get(clock_id)
-                    upper = (f.upper_bounds or {}).get(clock_id)
-                    pair = None
-                    if lower and upper and len(lower) == len(upper) == 8:
-                        lo, hi = (int.from_bytes(v, "little", signed=True) for v in (lower, upper))
-                        if lo <= hi:
-                            pair = (lo, hi)
-                    assert f.file_path not in bounds
-                    bounds[f.file_path] = pair
-                guard = inventory_guard(plan, bounds, hunt.start, hunt.end)
-            return f"SELECT id,msg,evidence FROM ({base.rstrip(';')}) WHERE ({guard})"
+                guard = inventory_guard(group_plan("off"), inventory(hunt), hunt.start, hunt.end)
+            return f"SELECT id,msg,evidence FROM ({base.rstrip(';')}) WHERE ({guard})", costs
 
         with server(root) as (engine, version):
             report["engine"] = version
@@ -303,30 +372,49 @@ def benchmark(root, service, cli):
                 f"CREATE TABLE events ENGINE=IcebergS3({quote(url)},{quote(store.key)},{quote(store.secret)})",
                 output=False,
             )
-            for i, (meta, snap) in enumerate(snapshots):
+            report["uncovered"] = {}
+            indexed_paths = {uri for _, uri in files}
+            for name, (meta, snap) in snapshots.items():
                 settings = {"iceberg_snapshot_id": snap, "use_query_cache": 0}
                 visible = execute(engine, "SELECT DISTINCT _path AS p FROM events", settings)["data"]
-                assert {r["p"] for r in visible} == {
+                visible_paths = {r["p"] for r in visible}
+                assert visible_paths == {
                     task.file.file_path for task in table.scan(snapshot_id=snap).plan_files()
                 }
+                assert indexed_paths <= visible_paths
+                if name != "indexed":
+                    (extra_path,) = visible_paths - indexed_paths
+                    assert extra_path.endswith("/" + name + ".parquet")
+                    times = [us(r["event_time"]) for r in extras[name]]
+                    report["uncovered"][name] = {
+                        "files": 1,
+                        "bytes": append_bytes,
+                        "span_us": max(times) - min(times),
+                    }
+                else:
+                    assert visible_paths == indexed_paths
 
             def run(route, hunt, oracle, case, round_id, step):
                 before = store.counts()
                 cache_hits = prepare.cache_info().hits
                 start = perf_counter()
-                sql = prepare(route, hunt)
+                sql, preparation = prepare(route, hunt)
                 planned = perf_counter()
                 result = execute(engine, sql, {"iceberg_snapshot_id": hunt.snapshot, "use_query_cache": 0})
                 end = perf_counter()
                 actual = sorted((r["id"], r["msg"], r["evidence"]) for r in result["data"])
                 assert actual == oracle, (case, route)
+                hit = prepare.cache_info().hits > cache_hits
                 report["samples"].append(
                     {
                         "route": route,
                         "case": case,
                         "round": round_id,
                         "step": step,
-                        "cache_hit": prepare.cache_info().hits > cache_hits,
+                        "cache_hit": hit,
+                        "start_us": hunt.start,
+                        "end_us": hunt.end,
+                        **{k: 0.0 if hit else v for k, v in preparation.items()},
                         "plan_ms": (planned - start) * 1000,
                         "total_ms": (end - start) * 1000,
                         "sql_sha256": sha256(sql.encode()).hexdigest(),
@@ -336,53 +424,42 @@ def benchmark(root, service, cli):
                     }
                 )
 
-            cases = []
-            for i, (meta, snap) in enumerate(snapshots):
-                hunt = Hunt(
+            widths = {"narrow": timedelta(seconds=384), "day": timedelta(days=1), "month": END - ORIGIN}
+            settings = [("indexed", width, pattern) for width, pattern in product(widths, PATTERNS)]
+            settings += [(source, "month", "rare") for source in ("tight", "wide")]
+            cases = {}
+            report["cases"] = {}
+            for source, width, name in settings:
+                meta, snap = snapshots[source]
+                pattern = PATTERNS[name]
+                base = Hunt(
                     BINDING_SCOPE,
                     table_uuid,
                     meta,
                     snap,
-                    blobs["file"],
-                    blobs["groups"],
+                    descriptor_digest,
                     us(ORIGIN),
-                    us(END),
-                    PATTERN,
+                    us(ORIGIN + widths[width]),
+                    pattern,
                 )
-                oracle = sorted((r["id"], r["msg"], r["evidence"]) for r in expected[i])
-                cases.append((("monthly", "appended")[i], hunt, oracle))
-            small = replace(cases[0][1], end=us(ORIGIN + timedelta(seconds=16 * 24)), pattern="[0-9a-f]")
-            cases.append(("narrow", small, sorted((r["id"], r["msg"], r["evidence"]) for r in narrow)))
-            report["controls"] = []
-            for case, hunt, oracle in cases:
-                exact, _ = run_cli(
-                    "sql",
-                    root / "file.puffin",
-                    "--kind",
-                    "regex",
-                    "--view",
-                    "raw",
-                    "--pattern",
-                    hunt.pattern,
-                    "--prune",
-                    "off",
-                    "--table",
-                    "events",
-                    "--select",
-                    "id,msg,evidence",
-                    "--where",
-                    f"tenant='a' AND event_time >= {endpoint(hunt.start)} AND event_time < {endpoint(hunt.end)}",
-                )
-                data = execute(
-                    engine, exact.rstrip(";"), {"iceberg_snapshot_id": hunt.snapshot, "use_query_cache": 0}
-                )
-                assert sorted((r["id"], r["msg"], r["evidence"]) for r in data["data"]) == oracle
-                report["controls"].append({"case": case, "hits": len(oracle), "query_id": data["query_id"]})
+                shifted = replace(base, start=base.start + 24_000_000, end=base.end + 24_000_000)
+                rows = original + extras[source]
+
+                case = f"{source}-{width}-{name}"
+                first = expected(rows, base)
+                cases[case] = ((base, first), (base, first), (shifted, expected(rows, shifted)))
+                report["cases"][case] = {step: len(oracle) for step, (_, oracle) in zip(STEPS, cases[case])}
+                assert first, case
+            assert report["cases"]["tight-month-rare"] == report["cases"]["wide-month-rare"]
+            assert (
+                report["cases"]["tight-month-rare"]["first"]
+                == report["cases"]["indexed-month-rare"]["first"] + 2
+            )
             for round_id in range(len(ORDERS)):
-                prepare.cache_clear()
-                for case, hunt, oracle in cases:
-                    for step in range(3):
-                        order = ORDERS[(round_id + service - 1 + step) % len(ORDERS)]
+                for case, variants in cases.items():
+                    prepare.cache_clear()
+                    for order_offset, (step, (hunt, oracle)) in enumerate(zip(STEPS, variants)):
+                        order = ORDERS[(round_id + service - 1 + order_offset) % len(ORDERS)]
                         for route in order:
                             run(route, hunt, oracle, case, round_id, step)
                 print("verified", service, round_id, flush=True)
@@ -402,15 +479,8 @@ def benchmark(root, service, cli):
 
 def summarize(report):
     samples = report["samples"]
-    expected = {"monthly": 4, "appended": 6, "narrow": 16}
-    assert {c["case"]: c["hits"] for c in report["controls"]} == expected
-    expected_keys = {
-        (case, route, round_id, step)
-        for case in expected
-        for route in ROUTES
-        for round_id in range(len(ORDERS))
-        for step in range(3)
-    }
+    expected = report["cases"]
+    expected_keys = set(product(expected, ROUTES, range(len(ORDERS)), STEPS))
     indexed = {(r["case"], r["route"], r["round"], r["step"]): r for r in samples}
     assert set(indexed) == expected_keys and len(samples) == len({r["query_id"] for r in samples}) == len(
         indexed
@@ -421,6 +491,8 @@ def summarize(report):
     ]
     file_size, group_size = (report["index"][name]["bytes"] for name in ("file", "groups"))
     sidecar_bytes = {
+        "native": 0,
+        "coverage_check": group_size,
         "file": file_size,
         "groups": file_size + group_size,
         "branches": file_size + group_size,
@@ -428,22 +500,24 @@ def summarize(report):
     }
     for r in samples:
         case, route, round_id, step = (r[k] for k in ("case", "route", "round", "step"))
-        assert r["hits"] == expected[case]
-        assert r["cache_hit"] == (step > 0)
-        assert r["io"].get("puffin.bytes", 0) == (0 if step else sidecar_bytes[route])
+        assert r["hits"] == expected[case][step]
+        hit = step == "repeat"
+        assert r["cache_hit"] == hit
+        assert r["io"].get("puffin.bytes", 0) == (0 if hit else sidecar_bytes[route])
+        assert r["io"].get("descriptor.bytes", 0) == (
+            0 if hit or route == "native" else report["descriptor_bytes"]
+        )
+        if route == "native" or hit:
+            assert not r["io"].get("puffin.requests") and not r["io"].get("descriptor.requests")
         if route == "group_only":
             prior = indexed[case, "branches", round_id, step]
             assert r["groups"] == prior["groups"]
-        if route == "branches":
-            ref = indexed[case, "file", round_id, step]
-            if r["case"] == "narrow":
-                assert r["groups"] == ref["groups"] == 1
-            else:
-                assert 0 < r["groups"] < ref["groups"]
+        if case == "wide-month-rare" and route == "group_only":
+            assert r["groups"] < indexed[case, "file", round_id, step]["groups"]
     for case in expected:
         for route in ROUTES:
-            for hit in (False, True):
-                subset = [r for r in samples if (r["case"], r["route"], r["cache_hit"]) == (case, route, hit)]
+            for step in STEPS:
+                subset = [r for r in samples if (r["case"], r["route"], r["step"]) == (case, route, step)]
                 metrics = [
                     len(subset),
                     round(median(r["total_ms"] for r in subset), 1),
@@ -453,9 +527,7 @@ def summarize(report):
                     median(r["io"].get("parquet.requests", 0) for r in subset),
                     median(r["io"].get("parquet.bytes", 0) for r in subset),
                 ]
-                summary.append(
-                    "| " + " | ".join(map(str, [case, route, "hit" if hit else "miss", *metrics])) + " |"
-                )
+                summary.append("| " + " | ".join(map(str, [case, route, step, *metrics])) + " |")
     return "\n".join(summary) + "\n"
 
 
