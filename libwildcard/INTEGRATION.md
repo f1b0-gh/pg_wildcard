@@ -36,6 +36,13 @@ explicit candidate allowlist. Unknown files must remain searchable. The caller
 must establish immutable file identity, trusted index bindings and current
 snapshot coverage; a sidecar alone does not establish any of these.
 
+With the `hot` and `puffin` features, a consumer can pass a bound group plan
+to `antalya::ranges::branch_predicates`. It returns predicates for disjoint
+scans of covered and unrestricted paths. Use the guard column and type from
+that plan's binding and apply the original scope, window and exact matcher to
+each scan. Combine the results with `UNION ALL` before sorting or limiting.
+A single `1` predicate requests one scan with the original filters.
+
 The PostgreSQL adapter lives in the parent pg_wildcard repository. It is not a
 dependency of this package. Validate the adapter and actual engine separately
 when integrating a library change.

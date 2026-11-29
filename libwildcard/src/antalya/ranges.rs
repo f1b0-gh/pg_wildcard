@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Constant-only conversion for native Parquet range pushdown; never cast the
 //! guarded column. Consumers must retain unknown files and exact predicates.
+#[cfg(feature = "puffin")]
+mod branches;
+#[cfg(feature = "puffin")]
+pub use branches::branch_predicates;
+
 use crate::antalya::{ChError, ident, quote};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RangeType {

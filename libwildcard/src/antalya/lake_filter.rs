@@ -62,7 +62,7 @@ pub fn lake_coverage_id(indexed: &[String]) -> String {
 }
 
 /// Append SQL literals without allocating an oversized intermediate string.
-fn append_paths<'a>(
+pub(super) fn append_paths<'a>(
     sql: &mut String,
     paths: impl IntoIterator<Item = &'a String>,
     closing_bytes: usize,

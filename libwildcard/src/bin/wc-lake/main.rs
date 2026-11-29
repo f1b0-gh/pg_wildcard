@@ -5,7 +5,7 @@
 //! wc-lake index   --column url --views raw,decoded,revdomain --snapshot-id N [--sequence-number N]
 //!                 [--field-id N] [--max-value-bytes 8192] --out idx.puffin LOCAL=LAKE_PATH...
 //! wc-lake index-groups --table-uuid UUID --column message --field-id N --guard id --guard-field-id N --out idx.puffin LOCAL=LAKE_PATH...
-//! wc-lake plan-groups idx.puffin --table-uuid UUID --column message --field-id N --guard FIELD --guard-field-id N [--guard-type int64|timestamp_us_utc] --kind K --view V --pattern P [--start-us START --end-us END [--unix-us-field-id N]]
+//! wc-lake plan-groups idx.puffin --table-uuid UUID --column message --field-id N --guard FIELD --guard-field-id N [--guard-type int64|timestamp_us_utc] --kind K --view V --pattern P [--start-us START --end-us END [--unix-us-field-id N]] [--range-sql off|on|branches]
 //! wc-lake refresh-groups --out-dir NEW_DIRECTORY [--reuse-groups OLD.puffin] <index-groups options> LOCAL=IMMUTABLE_LAKE_PATH...
 //! wc-lake refresh-search --out-dir NEW_DIRECTORY [--reuse-groups OLD --reuse-identities OLD] <index-groups options> --identity-guard event_id --identity-guard-field-id N LOCAL=IMMUTABLE_LAKE_PATH...
 //! wc-lake refresh-identities [--reuse-identities OLD.puffin] <index-identities options> LOCAL=IMMUTABLE_LAKE_PATH...
@@ -264,31 +264,37 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             }
             .map_err(|e| e.to_string())?;
             let mut value = serde_json::to_value(&plan).map_err(|e| e.to_string())?;
+            use libwildcard::antalya::ranges::{RangeType, branch_predicates};
+            let range_type = match binding.guard_type {
+                GuardType::Int64 => RangeType::Int64,
+                GuardType::TimestampUsUtc => RangeType::TimestampUsUtc,
+            };
             match a.get("range-sql").unwrap_or("off") {
                 "off" => {}
                 "on" => {
-                    let kind = match idx.binding().guard_type {
-                        libwildcard::puffin::rowgroup::GuardType::Int64 => {
-                            libwildcard::antalya::ranges::RangeType::Int64
-                        }
-                        libwildcard::puffin::rowgroup::GuardType::TimestampUsUtc => {
-                            libwildcard::antalya::ranges::RangeType::TimestampUsUtc
-                        }
-                    };
                     for (i, file) in plan.files.iter().enumerate() {
                         let sql = match &file.ranges {
                             None => "1".into(),
                             Some(ranges) => libwildcard::antalya::ranges::predicate(
                                 &idx.binding().guard,
                                 ranges,
-                                kind,
+                                range_type,
                             )
                             .map_err(|e| e.to_string())?,
                         };
                         value["files"][i]["range_sql"] = serde_json::Value::String(sql);
                     }
                 }
-                _ => return Err("--range-sql must be on or off".into()),
+                "branches" => {
+                    let branches = branch_predicates(&binding.guard, range_type, &plan)
+                        .map_err(|e| e.to_string())?;
+                    if branches == ["1"] {
+                        value["full_scan"] = true.into();
+                        value["files"] = serde_json::json!([]);
+                    }
+                    value["branches"] = serde_json::json!(branches);
+                }
+                _ => return Err("--range-sql must be off, on or branches".into()),
             }
             println!(
                 "{}",

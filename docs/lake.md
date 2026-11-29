@@ -177,6 +177,13 @@ change concurrently. Build sidecar coverage for the new paths. While coverage
 refreshes, keep new files eligible for the original time filter and exact RE2
 check. Retain the files and index coverage needed by hunts on older snapshots.
 
+For a wide hunt, file-level gram pruning can retain a whole weekly or monthly
+file because a single row group contains a candidate. If the query still reads
+many groups, try [windowed group planning](#experimental-group-and-identity-apis)
+on time-ordered files with multiple row groups. Compare `ParquetReadRowGroups`
+and elapsed time against the same file-level query. Include sidecar access and
+planning time when deciding which route to use.
+
 ## Puffin contract
 
 The file-level blob type is `wildcard-ngram-v1`. It contains a `WCNG` header,
@@ -236,6 +243,12 @@ declare that the field stores Unix microseconds. If the pattern supplies no
 grams, the time window alone can exclude groups. A selected group with unknown
 bounds keeps its entire file eligible.
 
+A group sidecar can store up to 128 files, but a single `plan-groups` call
+returns `full_scan` if the sidecar lists more than 31 files or the result needs
+more than 128 merged ranges. A consumer can build group coverage for just the
+compacted files that contain multiple groups. The file-level and exact filters
+still apply to single-group files and late appends outside that coverage.
+
 Apply the candidate guard together with the original `event_time >= start`,
 `event_time < end`, and exact pattern predicate in every query branch. The
 emitted ranges are inclusive group bounds and may extend beyond the window.
@@ -245,6 +258,22 @@ filters across all admitted files. Read through Iceberg so the engine applies
 deletes and the snapshot's partition specs. The [old-spec position-delete
 fixture](testing.md#clickhouse-parity-and-the-lake) documents a reader limitation
 that also affects unguarded scans on two tested engine builds.
+
+For a consumer that can issue a `UNION ALL`, `--range-sql branches` returns a
+`branches` array of one or two SQL predicates. Run one SELECT per predicate
+against the same pinned Iceberg source, repeating the authorization, half-open
+time and exact match filters in each SELECT. Combine their rows with
+`UNION ALL`. Apply the requested ordering, limit or aggregation to the combined
+rows. Branch membership is disjoint, so duplicate source rows keep their
+multiplicity.
+
+One branch admits unlisted paths and files with unknown bounds. When covered
+files have candidate groups, another branch selects their paths and the union
+of their guard ranges. This lets the Parquet reader apply time bounds to the
+covered files. The array `["1"]` requests a single exact scan. It also serves
+as the fallback when the combined escaped predicates exceed 64 KiB. Cache
+generated plans only under the same immutable coverage, field bindings, view,
+pattern, window and access scope. Pin each execution to its admitted snapshot.
 
 Sparse identity construction requires a UTF-8 guard and writes
 `wildcard-sparse-identity-v2`; readers also accept v1. `plan-identities

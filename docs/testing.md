@@ -61,8 +61,8 @@ If `CARGO_TARGET_DIR` is set, use its `debug/wc-lake` path instead. The lake tes
 creates its own table under the current directory, compares pruned and full
 results, checks append-after-index coverage, and corrupts a generated
 non-candidate file to prove the engine skips it. A second Iceberg v2 table checks
-windowed group guards against exact time and regex filters on three pinned
-snapshots. For the interior regex `\d+/v[12]/\d+`, the fixture checks which
+the per-file guard and the `--range-sql branches` UNION ALL query against
+exact time and regex filters on three pinned snapshots. For the interior regex `\d+/v[12]/\d+`, the fixture checks which
 groups survive the time and gram tests, then compares exact hit IDs and duplicate
 counts. It checks that a match at the start is included and one at the end is
 excluded. It also covers a gram false positive, an overlong match, an append

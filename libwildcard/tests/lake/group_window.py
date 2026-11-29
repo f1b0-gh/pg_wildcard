@@ -103,6 +103,10 @@ def check_group_window(catalog, engine, wc_lake, work_dir):
         known, = plan["files"]
         assert not plan["full_scan"] and known["path"] == known_path
         assert known["ranges"] == [[noon + offset, noon + offset] for offset in offsets], plan
+        branch_plan = json.loads(subprocess.check_output(
+            [wc_lake, "plan-groups", sidecar, *opts[:-1], "branches"]))
+        branches = branch_plan["branches"]
+        assert len(branches) == 2
         guard = f"(_path != {literal(known_path)} OR ({known['range_sql']}))"
         exact = (f"event_time >= {endpoint(noon)} AND event_time < {endpoint(end)} "
                  f"AND match(message, {literal(pattern)})")
@@ -116,5 +120,9 @@ def check_group_window(catalog, engine, wc_lake, work_dir):
                 hits = rows(f"SELECT id FROM window_events WHERE {predicate} ORDER BY id "
                             f"SETTINGS iceberg_snapshot_id={snapshot}")
                 assert [int(row[0]) for row in hits] == expected, (snapshot, predicate, expected, hits)
+            union = " UNION ALL ".join(
+                f"SELECT id FROM window_events WHERE {exact} AND ({branch})" for branch in branches)
+            hits = rows(f"SELECT id FROM ({union}) ORDER BY id SETTINGS iceberg_snapshot_id={snapshot}")
+            assert [int(row[0]) for row in hits] == expected, (snapshot, branches, expected, hits)
     print("windowed group guards: exact IDs and duplicate counts agree on three snapshots,"
           " including an unknown file and a position delete")
