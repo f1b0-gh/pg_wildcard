@@ -113,9 +113,12 @@ fn interior_query(hir: &Hir, view: View) -> Option<GramQuery> {
     }
     let mut pending = vec![(std::slice::from_ref(hir), false)];
     let mut run = Vec::with_capacity(3);
+    let mut repeated_literal = None;
     // Charge frame exits too. Never enqueue a whole attacker-sized concatenation.
     for _ in 0..256 {
-        let (nodes, reset_after) = pending.last_mut()?;
+        let Some((nodes, reset_after)) = pending.last_mut() else {
+            break;
+        };
         let Some((atom, tail)) = nodes.split_first() else {
             if *reset_after {
                 run.clear();
@@ -128,6 +131,19 @@ fn interior_query(hir: &Hir, view: View) -> Option<GramQuery> {
             HirKind::Concat(parts) => pending.push((parts, false)),
             HirKind::Capture(c) => pending.push((std::slice::from_ref(&c.sub), false)),
             HirKind::Repetition(r) if r.min > 0 => {
+                // Keep the existing interior run if we find one. Otherwise, a
+                // short literal repeated consecutively supplies a crossing gram.
+                if repeated_literal.is_none()
+                    && let HirKind::Literal(literal) = r.sub.kind()
+                {
+                    repeated_literal = match literal.0.as_ref() {
+                        [a] if r.min >= 3 => Some(lit_query(view, &[*a; 3], false, false)),
+                        [a, b] if r.min >= 2 => {
+                            Some(lit_query(view, &[*a, *b, *a, *b], false, false))
+                        }
+                        _ => None,
+                    };
+                }
                 run.clear();
                 pending.push((std::slice::from_ref(&r.sub), true));
             }
@@ -162,7 +178,7 @@ fn interior_query(hir: &Hir, view: View) -> Option<GramQuery> {
             }
         }
     }
-    None
+    repeated_literal
 }
 
 /// Bound both the class range scan and the HIR later cloned for extraction.

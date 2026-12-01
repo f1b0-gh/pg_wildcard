@@ -16,6 +16,18 @@ class ArchiveLayoutTests(unittest.TestCase):
                     self.assertEqual(archive_bucket(event, as_of), ("hour", last_day.replace(hour=23)))
                 self.assertEqual(archive_bucket(event, boundary), ("month", last_day.replace(day=1)))
 
+    def test_day_partition_clips_historical_buckets_after_hourly_precedence(self):
+        as_of = datetime(2028, 3, 16, tzinfo=timezone.utc)
+        for day in (datetime(2028, 2, 29, tzinfo=timezone.utc),
+                    datetime(2028, 3, 14, tzinfo=timezone.utc)):
+            event = day.replace(hour=17, minute=12)
+            self.assertEqual(archive_bucket(event, as_of, partition="day"), ("day", day))
+        event = as_of - timedelta(minutes=5)
+        self.assertEqual(archive_bucket(event, as_of, partition="day"),
+                         ("hour", event.replace(minute=0)))
+        with self.assertRaises(ValueError):
+            archive_bucket(event, as_of, partition="year")
+
     def test_weeks_start_on_monday_and_stay_in_the_event_month(self):
         as_of = datetime(2028, 3, 16, tzinfo=timezone.utc)
         for day, expected_start in ((1, 1), (5, 1), (6, 6), (12, 6), (13, 13)):

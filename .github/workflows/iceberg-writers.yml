@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Qualify Iceberg position-delete writers
+on:
+  workflow_dispatch:
+    inputs:
+      clickhouse_digest:
+        description: ClickHouse server manifest digest (sha256)
+        required: true
+        default: sha256:75d29438e179971ced4dddf72e3afcf04a45862e98b51b7bb2017b76075155ee
+      antalya_digest:
+        description: Altinity Antalya server manifest digest (sha256)
+        required: true
+        default: sha256:c8b3551c6d35e1c3de8b68749ff4047c76aacdadb19c5de377dd39b0cf3ddd9b
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    name: Strict delete qualification for ${{ matrix.engine }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: ClickHouse
+            image: clickhouse/clickhouse-server
+            digest: ${{ inputs.clickhouse_digest }}
+          - engine: Antalya
+            image: altinityinfra/clickhouse-server
+            digest: ${{ inputs.antalya_digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r .github/requirements.txt
+      - name: Check both data scopes and the pinned child scan
+        env:
+          IMAGE: ${{ matrix.image }}
+          DIGEST: ${{ matrix.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker pull "$IMAGE@$DIGEST"
+          python3 libwildcard/tests/lake/position_delete_scope.py --server-image "$IMAGE@$DIGEST" \
+            --output "$RUNNER_TEMP/delete-scope.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: strict-delete-scope-${{ matrix.engine }}
+          path: ${{ runner.temp }}/delete-scope.json
+          if-no-files-found: warn
