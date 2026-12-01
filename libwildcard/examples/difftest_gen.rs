@@ -679,6 +679,14 @@ fn main() {
         b"42/17".to_vec(),
         b"42x/17".to_vec(),
         b"4hpx7".to_vec(),
+        b"42---8".to_vec(),
+        b"42--8".to_vec(),
+        b"4/v/v8".to_vec(),
+        b"/v/v".to_vec(),
+        b"4%3A%2F%3A%2F8".to_vec(),
+        b"4\r\n\r\n8".to_vec(),
+        b"4\xff\x00\xff\x008".to_vec(),
+        "7éé8".as_bytes().to_vec(),
     ]);
     for _ in 0..300 {
         let n = (r.next() % 10) as usize;
@@ -800,6 +808,12 @@ fn main() {
         r"\d+(?:/v[12]|x)/\d+",
         r"\d+(?:/v[12])?/\d+",
         r"\d+[a-h][i-p][q-x]\d+",
+        r"\d+-{3,5}\d+",
+        r"\d+-{2,5}\d+",
+        r"\d+(?:/v){2,}\d+",
+        r"\d+(?::/){2,}\d+",
+        r"\d+(?:\r\n){2}\d+",
+        r"\d+(?:é){2}\d+",
     ] {
         for case_insensitive in [false, true] {
             patterns.push((Kind::Regex { case_insensitive }, pattern.into()));

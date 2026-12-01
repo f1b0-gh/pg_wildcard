@@ -86,6 +86,22 @@ and position. PyIceberg 0.12.0 omitted the row on the same pinned snapshot.
 Hunts requiring exact live-row membership on this layout need an engine
 qualified against an independent delete-aware reader.
 
+The strict writer check creates both a spec-0 file and a spec-1 file, deletes
+one position from each, inspects the committed manifests and reads the parent
+and child snapshots on the writer. It requires the delete spec and partition
+tuple to match each target and the child scan to return IDs 1 and 3.
+The [manual workflow](../.github/workflows/iceberg-writers.yml) runs both native writers by digest. For a local run, pull the image and run the same check.
+
+```sh
+python3 libwildcard/tests/lake/position_delete_scope.py \
+  --server-image "$WRITER_IMAGE" --output .local/delete-writer.json
+```
+
+As of December 1, 2026, ClickHouse 26.11.6.4 and Antalya
+26.8.39.20001.altinityantalya both wrote the spec-0 file's delete under
+spec 1. Their pinned child scans returned IDs 1, 2 and 3. Both failed the
+strict check. Continue to restrict mixed-spec rewrites using these writers.
+
 chDB validates the embedded engine version installed in the environment. For a
 specific Antalya build, also run the native fixture. The standalone helper
 requires Docker and its exact image already present locally, refuses image

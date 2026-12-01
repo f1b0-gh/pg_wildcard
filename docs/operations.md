@@ -25,6 +25,10 @@ as_of = datetime(2028, 3, 1, 12, tzinfo=timezone.utc)
 tier, start = archive_bucket(event, as_of)  # "hour", 2028-02-29 23:00 UTC
 ```
 
+For a table partitioned by `days(event_time)`, pass `partition="day"` to
+`archive_bucket`. Older buckets then start at UTC midnight on the event date.
+The default `partition="month"` permits weekly and monthly files.
+
 The writer groups by both returned values, applies its target file size, and
 commits replacements to Iceberg. A hunt keeps its original half-open time
 filter and exact RE2 check across all file layouts.

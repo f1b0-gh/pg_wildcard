@@ -166,9 +166,13 @@ Apply the first matching rule.
 
 On March 1 of a leap year, February 29 stays hourly. On March 2 it joins the
 February monthly files. Split busy buckets at the writer's file-size target.
-Each output file must fit its Iceberg partition. A table partitioned by day
-needs a coarser partition spec for files that span several days.
-The [reference classifier](../tools/archive_layout.py) returns the tier and UTC
+Each output file must fit its Iceberg partition. With `days(event_time)`,
+keep recent hours separate and clip older weekly and monthly buckets to a
+single UTC day. With `months(event_time)`, a weekly file may span dates within
+that month. Compare layouts on tables with the same partition transform to
+measure the file policy independently of partition pruning.
+Pass the table's time transform as `partition="day"` or `partition="month"` to
+the [reference classifier](../tools/archive_layout.py). It returns the tier and UTC
 bucket start for an admitted event. See the [writer example](operations.md#archive-compaction).
 
 Publish late arrivals as appends. Replace immutable files in one Iceberg
