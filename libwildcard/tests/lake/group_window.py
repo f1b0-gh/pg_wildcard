@@ -116,5 +116,23 @@ def check_group_window(catalog, engine, wc_lake, work_dir):
                 hits = rows(f"SELECT id FROM window_events WHERE {predicate} ORDER BY id "
                             f"SETTINGS iceberg_snapshot_id={snapshot}")
                 assert [int(row[0]) for row in hits] == expected, (snapshot, predicate, expected, hits)
+    # This legacy timestamp sidecar can only supply file-level text candidates for
+    # nanosecond windows. Apply the exact interval on the pinned table each time.
+    start_ns = (noon + 4) * 1000
+    for tick, expectations in [(start_ns, [[4], [4], []]), ((noon + 8) * 1000, [[], [7], [7]])]:
+        opts = [*binding, "--kind", "regex", "--view", "raw", "--pattern", "target[0-9]",
+                "--start-ns", str(tick), "--end-ns", str(tick + 1), "--range-sql", "on"]
+        plan = json.loads(subprocess.check_output([wc_lake, "plan-groups", sidecar, *opts]))
+        known, = plan["files"]
+        assert not plan["full_scan"] and known == {"path": known_path, "ranges": None, "range_sql": "1"}, plan
+        guard = f"(_path != {literal(known_path)} OR ({known['range_sql']}))"
+        exact = (f"toUnixTimestamp64Nano(event_time) >= toInt64('{tick}') "
+                 f"AND toUnixTimestamp64Nano(event_time) < toInt64('{tick + 1}') "
+                 "AND match(message, 'target[0-9]')")
+        for snapshot, expected in zip([original.snapshot_id, appended.snapshot_id, deleted_snapshot], expectations):
+            for predicate in [exact, f"{exact} AND {guard}"]:
+                hits = rows(f"SELECT id FROM window_events WHERE {predicate} ORDER BY id "
+                            f"SETTINGS iceberg_snapshot_id={snapshot}")
+                assert [int(row[0]) for row in hits] == expected, (snapshot, predicate, expected, hits)
     print("windowed group guards: exact IDs and duplicate counts agree on three snapshots,"
           " including an unknown file and a position delete")
