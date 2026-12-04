@@ -4,19 +4,20 @@ exclude = ["libwildcard"]
 members = [
   "crates/wildcard-core",
   "crates/wildcard-ch",
+  "crates/wildcard-quickwit-client",
   "crates/wildcard-puffin",
   "crates/wildcard-lake",
   "pg_wildcard",
 ]
 
 [workspace.package]
-version = "0.2.3"
+version = "0.2.4"
 edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.99.1"
 
 [workspace.dependencies]
-libwildcard = { path = "libwildcard", version = "0.2.3", default-features = false }
+libwildcard = { path = "libwildcard", version = "0.2.4", default-features = false }
 antalya-rs = { version = "=0.1.1", features = ["tls"] }
 wildcard-core = { path = "crates/wildcard-core" }
 wildcard-ch = { path = "crates/wildcard-ch" }

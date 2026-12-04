@@ -11,6 +11,16 @@ impl GroupIndex {
     /// have the same trusted binding, views and value limit. Omitted paths are
     /// removed; duplicates and paths absent from both sources are errors.
     pub fn assemble(&self, fresh: &Self, paths: &[String]) -> Result<Self, Error> {
+        self.assemble_from(fresh, paths, false)
+    }
+
+    /// The caller authenticated replacement bytes for every freshly indexed path.
+    #[cfg(feature = "lake")]
+    pub(crate) fn assemble_latest(&self, fresh: &Self, paths: &[String]) -> Result<Self, Error> {
+        self.assemble_from(fresh, paths, true)
+    }
+
+    fn assemble_from(&self, fresh: &Self, paths: &[String], replace: bool) -> Result<Self, Error> {
         use std::collections::{BTreeMap, BTreeSet};
         self.validate()?;
         fresh.validate()?;
@@ -40,7 +50,8 @@ impl GroupIndex {
                 ensure(
                     inventory
                         .insert(entry.path.as_str(), (source, file, start))
-                        .is_none(),
+                        .is_none()
+                        || replace,
                     "duplicate source path",
                 )?;
                 start += entry.groups as usize;

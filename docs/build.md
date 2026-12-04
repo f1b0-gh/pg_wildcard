@@ -8,7 +8,7 @@
 | Rust | 1.99.1, pinned in both workspaces |
 | Arrow / Parquet | 59.3.3 in the retained lockfiles |
 | PostgreSQL extension | PostgreSQL 18.6 or 19.0, pgrx 0.19.4, C compiler, Clang/libclang, ICU and server headers |
-| Remote FDW transport | Published `antalya-rs` 0.1.1 using Arrow 59.3.3 |
+| Remote FDW transport | Antalya uses `antalya-rs` 0.1.1 with Arrow 59.3.3. The Quickwit-only profile uses HTTP with rustls. |
 | Python integration tests | Python 3.12 and the dependencies in the [testing guide](testing.md) |
 
 The matching library has no PostgreSQL or network-client dependency. Compression
@@ -21,31 +21,90 @@ From the repository root:
 
 ```sh
 cargo test --locked --manifest-path libwildcard/Cargo.toml
-cargo test --locked --manifest-path libwildcard/Cargo.toml --all-features
+cargo test --locked --manifest-path libwildcard/Cargo.toml --workspace --all-features
 cargo build --locked --manifest-path libwildcard/Cargo.toml --features cold --bin wc-lake
-cargo package --locked --manifest-path libwildcard/Cargo.toml --all-features
+cargo package --locked --manifest-path libwildcard/Cargo.toml --workspace --all-features
 ```
 
-The default output directory is `libwildcard/target`. `CARGO_TARGET_DIR` overrides
-it. The package is self-contained: it has its own manifest, lockfile, toolchain,
-license, sources and tests. Building the extracted source package requires no
-parent workspace or sibling checkout. The crates.io library package is `libwildcard 0.2.3`.
+The standalone workspace builds the facade, shared core and two optional
+backend crates into `libwildcard/target`. Select `quickwit` or `antalya` for a
+single hot backend. Add `lake` to either selection for Parquet hydration or
+`puffin` for the index codecs. The earlier `hot` alias selects Antalya, and
+`cold` also supplies its lake SQL helpers and the historical `wc-lake` CLI.
+The optional `wildcard-quickwit-client` package is a sibling in the outer
+workspace and owns the Quickwit 0.9.1 gRPC transport. The facade and each
+backend planner build without PostgreSQL, HTTP or gRPC.
+[Consumer integration](../libwildcard/INTEGRATION.md)
 
-Use `hot` for SQL generation, `puffin` for index codecs and `cold` for all modules
-and `wc-lake`. See [consumer integration](../libwildcard/INTEGRATION.md).
+```sh
+cargo build --locked --manifest-path libwildcard/Cargo.toml --no-default-features --features quickwit,lake
+cargo build --locked --manifest-path libwildcard/Cargo.toml --no-default-features --features antalya,lake
+cargo build --locked -p wildcard-quickwit-client
+python3 tools/check_backend_profiles.py
+```
+
+The [Nickel hot-search profile](../config/hot-search.ncl) accepts the backend,
+index, RustFS or other S3 endpoint, region, bucket and addressing mode.
+Quickwit 0.9.1 reads node and index configuration schema version 0.8.
+Export node and index configurations separately. Supply storage credentials
+through the engine environment. Export `postgres` for the wrapper and
+connection options. Supply the published generation on the Quickwit foreign
+table when creating it.
+
+```sh
+nickel export config/hot-search.ncl --field selected.node -- 'endpoint="http://rustfs:9000"'
+nickel export config/hot-search.ncl --field selected.index -- pg_projection_audit=true
+nickel export config/hot-search.ncl --field selected -- "backend='Antalya"
+nickel export config/hot-search.ncl --field postgres -- 'quickwit_url="https://search.internal"'
+```
+
+By default PostgreSQL uses the compact HTTP transport and the raw mapping.
+Set `pg_transport='Leaf` when deploying the native Quickwit 0.9.1 client. This
+exports its gRPC endpoint and stores the original message and candidate keys
+required for the projection audit. On HTTP transports, `pg_projection_audit=true`
+also enables candidate keys by default. Include those keys and the overflow
+flag in publications using that mapping.
+
+The optional `quickwit_indexing` fields configure the publication interval,
+target split size in documents, and merge policy. Omitting the fields inherits
+the engine defaults. Quickwit 0.9.1 uses 60 seconds, 10,000,000 documents, and
+`stable_log` with a merge factor of 10, maximum factor of 12, minimum level of
+100,000 documents, and a 48-hour maturation period. A shorter interval makes
+small batches searchable sooner. The split target can trigger earlier commits
+as data arrives. A single ingestion batch can exceed the target.
+
+The four-way merge used in the compaction experiment can be exported as follows.
+
+```sh
+nickel export config/hot-search.ncl --field selected.index -- \
+  quickwit_indexing.commit_timeout_secs=300 \
+  quickwit_indexing.split_num_docs_target=10000000 \
+  'quickwit_indexing.merge_policy.type="stable_log"' \
+  quickwit_indexing.merge_policy.min_level_num_docs=100000 \
+  quickwit_indexing.merge_policy.merge_factor=4 \
+  quickwit_indexing.merge_policy.max_merge_factor=4
+```
+
+To hold a fixed layout for measurement, set
+`'quickwit_indexing.merge_policy.type="no_merge"'` and omit the merge tuning
+fields. A forced ingest commit explicitly publishes its batch. When using
+`stable_log`, re-audit the replacement split inventory before reusing a sealed
+generation. The HTTP compact and native PostgreSQL settings are independent
+of these indexing options.
 
 ## Crates.io packages
 
-`libwildcard 0.2.3` is the standalone Rust library; select `hot`, `puffin` or `cold`
-as needed. `pg_wildcard 0.2.3` is the PostgreSQL extension source package and depends
-directly on that library. Compatibility wrappers remain private re-exports.
-
-Release 0.2.3 uses the qualified `antalya-rs 0.1.1` client. `libwildcard` has no client dependency.
+This checkout targets 0.2.4. The workspace packaging command verifies the
+facade and its three version-matched dependencies together. A 0.2.4 release
+publishes the shared core first, then the two independent backend planners,
+the facade, the optional native Quickwit client, and finally the extension. The PostgreSQL Antalya profile uses `antalya-rs 0.1.1`.
 
 The extension is installed with cargo-pgrx from its extracted source package,
 not with `cargo install pg_wildcard`. It includes its control file, test fixtures,
 license and notices. Run the PostgreSQL build commands below from the extracted
-package directory, omitting `-p pg_wildcard`. PostgreSQL headers and the matching
+package directory, omitting `-p pg_wildcard`. For the published 0.2.3 archive,
+add `--no-default-features --features pg19` to the PostgreSQL 19 install command.
+That archive defaults to `pg18`. PostgreSQL headers and the matching
 `pg_config` are still required; crates.io does not distribute a prebuilt extension.
 
 ## PostgreSQL workspace
@@ -56,26 +115,25 @@ test workspaces use the same release. Cargo downloads the client; no sibling
 checkout is needed. Commit all three consumer lockfiles when updating the
 client, and qualify its API and Arrow compatibility with the transport tests.
 
-Install the pinned pgrx CLI, then select your PostgreSQL 18.6 installation:
+Install the pinned pgrx CLI, then select your PostgreSQL 19.0 installation:
 
 ```sh
 cargo install cargo-pgrx --version 0.19.4 --locked
-export PGRX_PG_CONFIG_PATH=/path/to/postgresql-18.6/bin/pg_config
+export PGRX_PG_CONFIG_PATH=/path/to/postgresql-19.0/bin/pg_config
 "$PGRX_PG_CONFIG_PATH" --version
 export PGBIN="$("$PGRX_PG_CONFIG_PATH" --bindir)"
-cargo pgrx init --pg18 "$PGRX_PG_CONFIG_PATH"
-cargo pgrx install -p pg_wildcard --no-default-features --features pg18 \
+cargo pgrx init --pg19 "$PGRX_PG_CONFIG_PATH"
+cargo pgrx install -p pg_wildcard \
   --pg-config "$PGRX_PG_CONFIG_PATH" --cargo=--locked
 ```
 
-PostgreSQL 18 remains the default Cargo feature. For PostgreSQL 19.0, select its
-own binaries and feature explicitly:
+The default Cargo feature is `pg19`. To build for PostgreSQL 18.6, select its binaries and enable only `pg18`.
 
 ```sh
-export PGRX_PG_CONFIG_PATH=/path/to/postgresql-19.0/bin/pg_config
+export PGRX_PG_CONFIG_PATH=/path/to/postgresql-18.6/bin/pg_config
 export PGBIN="$("$PGRX_PG_CONFIG_PATH" --bindir)"
-cargo pgrx init --pg19 "$PGRX_PG_CONFIG_PATH"
-cargo pgrx install -p pg_wildcard --no-default-features --features pg19 \
+cargo pgrx init --pg18 "$PGRX_PG_CONFIG_PATH"
+cargo pgrx install -p pg_wildcard --no-default-features --features pg18,antalya \
   --pg-config "$PGRX_PG_CONFIG_PATH" --cargo=--locked
 ```
 
@@ -87,14 +145,13 @@ as a non-root user. In the intended database, enable the extension explicitly:
 CREATE EXTENSION pg_wildcard;
 ```
 
-For an existing 0.2.0, 0.2.1 or 0.2.2 installation, install the new library and SQL files, then
-reconnect and run `ALTER EXTENSION pg_wildcard UPDATE TO '0.2.3'`. The upgrade
-script preserves the SQL API; existing sessions must reconnect to load the new
-shared library.
+To upgrade 0.2.0–0.2.3 installations, install the 0.2.4 library and SQL files built with the Antalya profile, reconnect, then run `ALTER EXTENSION pg_wildcard UPDATE TO '0.2.4'`. Include the Quickwit feature in the build to enable its foreign data wrapper in the same database. Query `wc_backend_enabled('quickwit')` to see which library the backend loaded.
 
 The extension also declares PostgreSQL 14–17 features for compatibility checks.
-The README performance table retains its measured PostgreSQL 18.6 version;
-PostgreSQL 19 qualification does not supply new timing results.
+PostgreSQL 19 has paired Quickwit and Antalya SQL cursor timings. The earlier
+PostgreSQL 18.6 transport benchmark used a separate workload.
+[PG19 comparison](../README.md#measured-performance) ·
+[PG18.6 transport measurements](../tests/benchmarks/results/2026-11-22/fdw/README.md)
 Each server major requires a separate build and test run; the presence of a
 feature or CI matrix entry is not proof of a successful deployment.
 The qualification matrix also exercises FDW planner-private strings on each

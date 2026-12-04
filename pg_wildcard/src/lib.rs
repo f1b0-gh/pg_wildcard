@@ -15,16 +15,23 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+#[cfg(feature = "antalya")]
 use libwildcard::antalya::{SweepItem, ViewColumns};
 use libwildcard::core::verify::Kind;
 use libwildcard::core::views::{self, View};
 use libwildcard::core::{Matcher, indicator, re2};
 use pgrx::prelude::*;
 
+#[cfg(feature = "antalya")]
 mod fdw;
+#[cfg(any(feature = "antalya", feature = "quickwit"))]
+mod fdw_common;
 mod matcher_cache;
 mod matcher_callsite;
 mod matcher_config;
+#[cfg(feature = "quickwit")]
+mod quickwit;
+#[cfg(feature = "antalya")]
 mod support;
 
 ::pgrx::pg_module_magic!(name, version);
@@ -67,6 +74,7 @@ fn matcher(pattern: &str, kind: Kind, view: View) -> Rc<Matcher> {
     })
 }
 
+#[cfg(feature = "antalya")]
 fn cols_arg(col: &str, materialized: bool) -> ViewColumns {
     let r = if materialized {
         ViewColumns::conventional(col)
@@ -76,6 +84,7 @@ fn cols_arg(col: &str, materialized: bool) -> ViewColumns {
     r.unwrap_or_else(|e| error!("pg_wildcard: {e}"))
 }
 
+#[cfg(feature = "antalya")]
 fn ch<T>(r: Result<T, libwildcard::antalya::ChError>) -> T {
     r.unwrap_or_else(|e| error!("pg_wildcard: {e}"))
 }
@@ -86,6 +95,22 @@ fn ch<T>(r: Result<T, libwildcard::antalya::ChError>) -> T {
 fn wildcard_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
+
+/// Reports which optional backends the installed shared library contains.
+#[pg_extern(sql = false)]
+fn wc_backend_enabled(name: &str) -> bool {
+    match name {
+        "antalya" => cfg!(feature = "antalya"),
+        "quickwit" => cfg!(feature = "quickwit"),
+        "quickwit-native" => cfg!(feature = "quickwit-native"),
+        _ => false,
+    }
+}
+
+extension_sql_file!(
+    "../sql/pg_wildcard--0.2.3--0.2.4.sql",
+    name = "backend_features"
+);
 
 /// Elasticsearch-style wildcard (`*`, `?`) on the whole value, ClickHouse semantics.
 #[pg_extern(immutable, parallel_safe, strict)]
@@ -211,6 +236,7 @@ fn wc_indicator(
 // ---------------------------------------------------------------- ClickHouse SQL
 
 /// ClickHouse expression for a view of a column.
+#[cfg(feature = "antalya")]
 #[pg_extern(immutable, parallel_safe, strict)]
 fn wc_ch_view_expr(col: &str, view: &str) -> String {
     libwildcard::antalya::view_expr(&ch(libwildcard::antalya::ident(col)), view_arg(view))
@@ -218,6 +244,7 @@ fn wc_ch_view_expr(col: &str, view: &str) -> String {
 
 /// ClickHouse boolean expression equivalent to wc_match / wc_like / wc_regex.
 /// `materialized`: use `<col>_<view>` columns created by `wc_ch_view_columns_ddl`.
+#[cfg(feature = "antalya")]
 #[pg_extern(immutable, parallel_safe, strict)]
 fn wc_ch_predicate(
     col: &str,
@@ -235,6 +262,7 @@ fn wc_ch_predicate(
 }
 
 /// DDL adding materialized view columns and n-gram text indexes to a ClickHouse table.
+#[cfg(feature = "antalya")]
 #[pg_extern(immutable, parallel_safe, strict)]
 fn wc_ch_view_columns_ddl(
     table: &str,
@@ -250,6 +278,7 @@ fn wc_ch_view_columns_ddl(
 
 /// IOC sweep queries (batched) returning `(select_cols..., indicator_id, view)`.
 /// Pair arrays `ids`, `regexes`, `views` usually come from `wc_indicator()`.
+#[cfg(feature = "antalya")]
 #[pg_extern(immutable, parallel_safe)]
 #[allow(clippy::too_many_arguments)]
 fn wc_ch_sweep(
@@ -288,6 +317,7 @@ fn wc_ch_sweep(
 }
 
 /// Sweep queries with explicit byte/AST budgets and scan diagnostics.
+#[cfg(feature = "antalya")]
 #[pg_extern(immutable, parallel_safe)]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn wc_ch_sweep_plan(
@@ -351,6 +381,7 @@ fn wc_ch_sweep_plan(
 }
 
 /// DDL for a ClickHouse watchlist: indicator table + materialized view writing hits.
+#[cfg(feature = "antalya")]
 #[pg_extern(immutable, parallel_safe)]
 #[allow(clippy::too_many_arguments)]
 fn wc_ch_watchlist_ddl(
@@ -380,6 +411,7 @@ fn wc_ch_watchlist_ddl(
 }
 
 /// Watchlist DDL with explicit strategy selection and conservative fallback.
+#[cfg(feature = "antalya")]
 #[pg_extern(immutable, parallel_safe)]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn wc_ch_watchlist_plan(
@@ -430,6 +462,7 @@ fn wc_ch_watchlist_plan(
 }
 
 /// Insert a watchlist indicator with conservative needles bound to its source.
+#[cfg(feature = "antalya")]
 #[pg_extern(immutable, parallel_safe, strict)]
 fn wc_ch_watchlist_insert(
     watch: &str,
@@ -589,6 +622,7 @@ fn wc_lake_candidates(
 
 /// Antalya/ClickHouse query excluding only known impossible immutable files.
 /// Files outside the imported inventory always remain eligible.
+#[cfg(feature = "antalya")]
 #[pg_extern(stable)]
 #[allow(clippy::too_many_arguments)]
 fn wc_lake_sql(
@@ -615,6 +649,7 @@ fn wc_lake_sql(
 }
 
 /// Coverage-bound server inventory keeps selective guards small on large lakes.
+#[cfg(feature = "antalya")]
 #[pg_extern(stable)]
 #[allow(clippy::too_many_arguments)]
 fn wc_lake_sql_with_inventory(
@@ -641,6 +676,7 @@ fn wc_lake_sql_with_inventory(
     )
 }
 
+#[cfg(feature = "antalya")]
 #[allow(clippy::too_many_arguments)]
 fn lake_sql(
     index_name: &str,
@@ -934,6 +970,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "antalya")]
     #[pg_test]
     fn sweep_diagnostics_use_explicit_budgets() {
         assert!(b(
@@ -944,6 +981,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "antalya")]
     #[pg_test]
     fn watchlist_strategy_is_explicit_and_reports_fallback() {
         assert!(b(
@@ -960,11 +998,13 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "antalya")]
     #[pg_test(error = "pg_wildcard: unknown watchlist strategy")]
     fn watchlist_strategy_rejects_typos() {
         Spi::run("SELECT * FROM wc_ch_watchlist_plan('mv','logs','hits','watch',ARRAY['id'],'url','raw','join')").unwrap();
     }
 
+    #[cfg(feature = "antalya")]
     #[pg_test]
     fn clickhouse_sql() {
         assert_eq!(
@@ -997,6 +1037,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "antalya")]
     #[pg_test]
     fn planner_rewrite_keeps_semantics() {
         Spi::run("CREATE TEMP TABLE t(u text)").unwrap();
@@ -1031,6 +1072,7 @@ mod tests {
         assert!(plan.contains("~~"), "{plan}");
     }
 
+    #[cfg(feature = "antalya")]
     #[pg_test(error = "pg_wildcard: invalid identifier 'x; DROP TABLE y'")]
     fn rejects_injection() {
         Spi::run("SELECT wc_ch_predicate('x; DROP TABLE y', 'a')").unwrap();
@@ -1066,16 +1108,20 @@ mod tests {
         let c =
             s("SELECT string_agg(p, ',' ORDER BY p) FROM wc_lake_candidates('t', '*evil.com*') p");
         assert_eq!(c, "s3://l/f0.parquet,s3://l/f2.parquet"); // f2 has unindexed values
-        let q = s("SELECT wc_lake_sql('t', 'lake.http', 'url', '*evil.com*')");
-        assert!(
-            q.contains("_path NOT IN ('s3://l/f1.parquet')")
-                && q.contains("like(url, '%evil.com%')"),
-            "{q}"
-        );
+        #[cfg(feature = "antalya")]
+        {
+            let q = s("SELECT wc_lake_sql('t', 'lake.http', 'url', '*evil.com*')");
+            assert!(
+                q.contains("_path NOT IN ('s3://l/f1.parquet')")
+                    && q.contains("like(url, '%evil.com%')"),
+                "{q}"
+            );
+        }
         let c = s("SELECT count(*)::text FROM wc_lake_candidates('t', '*ab*')");
         assert_eq!(c, "3"); // no usable gram: every file
     }
 
+    #[cfg(feature = "antalya")]
     #[pg_test]
     fn lake_sql_keeps_appended_files_and_exact_rechecks() {
         Spi::run("INSERT INTO wc_lake_index VALUES ('coverage', 'url', 'raw', 1)").unwrap();
@@ -1114,6 +1160,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "antalya")]
     #[pg_test]
     fn lake_sql_widens_when_path_filter_exceeds_budget() {
         Spi::run("INSERT INTO wc_lake_index VALUES ('large', 'url', 'raw', 1)").unwrap();
@@ -1125,6 +1172,7 @@ mod tests {
         assert!(query.contains("pruning disabled:"));
     }
 
+    #[cfg(feature = "antalya")]
     #[pg_test]
     fn lake_sql_uses_bound_remote_inventory_for_ten_thousand_paths() {
         Spi::run("INSERT INTO wc_lake_index VALUES ('remote_scale', 'url', 'raw', 1)").unwrap();

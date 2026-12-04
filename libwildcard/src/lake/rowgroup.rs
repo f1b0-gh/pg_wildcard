@@ -32,10 +32,31 @@ pub(crate) fn index_groups_shared(
     binding: Binding,
     views: &[View],
     max_value_bytes: usize,
+    identities: Option<(
+        &crate::puffin::identity::Binding,
+        &mut crate::puffin::identity::Builder,
+    )>,
+) -> Result<GroupIndex, Error> {
+    index_group_sources(
+        files,
+        binding,
+        views,
+        max_value_bytes,
+        identities,
+        |f, columns| super::input::Input::open(&f.local, columns),
+    )
+}
+
+pub(crate) fn index_group_sources<T: super::input::Reopen>(
+    files: &[DataFile],
+    binding: Binding,
+    views: &[View],
+    max_value_bytes: usize,
     mut identities: Option<(
         &crate::puffin::identity::Binding,
         &mut crate::puffin::identity::Builder,
     )>,
+    mut open: impl FnMut(&DataFile, &[&str]) -> Result<super::input::Input<T>, LakeError>,
 ) -> Result<GroupIndex, Error> {
     use crate::core::grams::{GramKey, value_gram_iter};
     use crate::puffin::{
@@ -92,7 +113,7 @@ pub(crate) fn index_groups_shared(
         if let Some((binding, _)) = identities.as_ref() {
             projected.push(binding.guard.as_str());
         }
-        let prepared = super::input::Input::open(&file.local, &projected)?;
+        let prepared = open(file, &projected)?;
         let reader = prepared.reader()?;
         let count = reader.metadata().num_row_groups();
         if count > MAX_GROUPS - groups.len() {

@@ -11,7 +11,7 @@ cargo test --locked --manifest-path tests/fdw/harness/Cargo.toml
 cargo clippy --locked --manifest-path tests/fdw/harness/Cargo.toml --all-targets -- -D warnings
 ```
 
-For PostgreSQL 18.6 native planner and completion checks, install the extension in
+For PostgreSQL 19.0 native planner and completion checks, install the extension in
 an owned PostgreSQL container, prepare a sibling `antalya-rs` source checkout
 for its fixture script, set PG_OPT_CONTAINER and PG_OPT_SOCKET, then run:
 

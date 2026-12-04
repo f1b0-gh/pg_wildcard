@@ -126,7 +126,7 @@ def main():
     parser.add_argument("--files", type=int, default=100)
     parser.add_argument("--indicators", type=int, default=1000)
     parser.add_argument("--cli", type=Path, default=repo / ".local/antalya-registry/target/debug/wc-lake")
-    parser.add_argument("--container", default="wildcard-review-pg18")
+    parser.add_argument("--container", default="wildcard-review-pg19")
     parser.add_argument("--container-python", default="/workspace/.local/review-pg/venv/bin/python")
     parser.add_argument("--container-workspace", type=Path, default=Path("/workspace"))
     parser.add_argument("--generate-only", action="store_true", help=argparse.SUPPRESS)

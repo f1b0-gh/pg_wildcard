@@ -1,0 +1,16 @@
+[package]
+name = "libwildcard-core"
+version = "0.2.4"
+edition = "2024"
+rust-version = "1.99.1"
+license = "Apache-2.0"
+repository = "https://github.com/f1b0-gh/pg_wildcard"
+readme = "README.md"
+description = "Exact byte-oriented wildcard matching and conservative gram planning"
+
+[dependencies]
+thiserror = "2"
+regex = { version = "1.11", default-features = false, features = ["std", "perf", "unicode"] }
+regex-automata = { version = "0.4", default-features = false, features = ["std", "meta", "perf", "unicode", "nfa-pikevm"] }
+regex-syntax = "0.8"
+idna = "1.1"

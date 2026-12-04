@@ -272,3 +272,101 @@ construction budgets and invalid bindings are errors or documented conservative
 fallbacks, not permission to drop candidates. Consumer integration must pin all
 query branches to the same snapshot and preserve unknown-file fallback. See
 [testing](testing.md) for the available verification paths.
+
+## Hydrating verified originals from a pinned Parquet inventory
+
+With the `cold` feature, `libwildcard::lake::hydrate` can verify occurrences
+directly against original Parquet byte strings. It accepts a pinned Iceberg
+inventory, a row-group publication and a storage range reader. The catalog
+consumer supplies the trusted table and snapshot IDs, sequence number, physical
+column mapping, file sizes and SHA-256 digests. It resolves **all** applicable
+Iceberg deletes to sorted, zero-based physical positions per file. Supply an
+empty deletion list only for files with no applicable deletes. An unresolved
+delete, unavailable object or unavailable trusted snapshot prevents a complete
+result.
+
+`publish-hydration` constructs the Puffin group index and a separate JSON
+catalog from the same authenticated input bytes. The catalog binds the snapshot,
+Puffin digest, physical group numbers, footer and projected column chunks.
+Publishing a subset covers just those files. Supply a new output directory and
+retain the printed SHA-256 in trusted snapshot metadata. The scanner accepts
+that digest independently of the catalog location.
+
+```json
+{
+  "snapshot_id": 42, "sequence_number": 3,
+  "binding": {
+    "table_uuid": "00000000-0000-0000-0000-000000000001",
+    "column": "message", "column_field_id": 2,
+    "guard": "occurrence_id", "guard_field_id": 1
+  },
+  "occurrence_column": "occurrence_id",
+  "files": [
+    {
+      "path": "s3://lake/data/part.parquet", "length": 12345,
+      "sha256": "<64 hex digits from the pinned original>",
+      "deleted_positions": [15, 44]
+    }
+  ]
+}
+```
+
+```sh
+wc-lake publish-hydration --snapshot inventory.json --out-dir snapshot-42-publication \
+  --views raw --max-value-bytes 8192 ./part.parquet=s3://lake/data/part.parquet
+
+wc-lake scan-groups --snapshot inventory.json --coverage-dir snapshot-42-publication \
+  --catalog-sha256 "$TRUSTED_CATALOG_SHA256" --sources sources.json \
+  --pattern 'vpn-*' --kind wildcard --view raw \
+  --request-latency-us 4000 --bytes-per-second 1048576 --max-gap 2048
+```
+
+For an append, give `publish-hydration` the prior `--coverage-dir` and its
+independently trusted `--catalog-sha256`, the new snapshot inventory and a
+new output directory. List the complete desired coverage, including unchanged
+files. The publisher reuses a file’s projected byte layout and gram postings
+when its path, length and SHA-256 agree and the table, field IDs, views and
+indexing limit match. New or replaced files are fetched and indexed. Omitted
+files leave the publication. Every read applies the current snapshot’s deletes.
+
+`scan-groups` selects physical Parquet row-group ordinals from those postings.
+It supports the Puffin coverage limits of 128 files and 4,096 groups. Files
+with overlapping guard ranges can still skip individual groups. An uncovered
+file or an unauthenticated catalog falls back to exact reads.
+
+The example latency and throughput are calibration inputs. Set them to the
+observed request latency and byte rate on the deployment's storage path.
+Each file independently compares the cost of downloading the whole object
+with fetching the footer and coalesced projected byte ranges. Whole-object
+reads can still eliminate Parquet decoding for excluded groups. Requests to
+coalesce a gap are capped by both its transfer cost and `--max-gap`.
+The CLI defaults to four independent file readers. Use `--readers 1` through
+`8` to fit the operator’s memory and connection budget. Source request and
+byte estimates are admitted across the entire query before any GET. The
+verified result count and bytes are shared across workers. Each worker
+retains up to one admitted file and its decoder. When the occurrence ID is
+separate from the Int64 guard, supply its Iceberg `occurrence_field_id`.
+The original message can contain arbitrary bytes; results serialize it as a
+JSON byte array, with its Int64 occurrence ID, file ordinal and physical row
+position. Results are returned in inventory and physical position order.
+
+A `sources.json` object maps each inventory path to a local filename or to
+an operator-supplied HTTPS URL, including presigned S3 GET URLs. Explicit
+loopback HTTP addresses are supported for local RustFS. The CLI uses curl
+7.84 or later for remote ranges, enforces a 30-second request deadline, requires
+the expected status and Content-Range, and verifies the returned original or
+column hashes. Keep credentials and presigned URLs in a private mappings file.
+The library accepts a `RangeSource` implementation directly. Authentication
+and conditional/versioned S3 requests can therefore use the application's
+existing storage client.
+
+Unknown, changed or uncovered files use the exact full-object path. Omitting
+the publication performs an exhaustive scan. An invalid, stale or mismatched
+publication also widens the scan. Overflow entries remain candidates, and
+a source integrity failure or exhausted resource budget fails the request
+before results are emitted. The CLI supports `--max-requests`,
+`--max-read-bytes`, `--max-matches` and `--max-result-bytes`. A publication
+supports up to 128 immutable files, 4096 indexed groups in total and 256 MiB
+per source object. The Parquet decoder applies its existing page, metadata,
+row-group and projected-byte admission limits. Outputs above the requested
+budget require the caller to partition its trusted inventory.

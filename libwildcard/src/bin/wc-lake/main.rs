@@ -15,6 +15,8 @@
 //! wc-lake inspect idx.puffin
 //! wc-lake prune   idx.puffin --kind wildcard|like|regex|iregex --view decoded --pattern P
 //! wc-lake sql     idx.puffin --table db.http --select 'ts, url' --kind K --view V --pattern P [--where EXPR] [--prune off] [--known-table wc_lake_known] [--large-inventory on]
+//! wc-lake publish-hydration --snapshot INVENTORY --out-dir DIR LOCAL=LAKE_PATH...
+//! wc-lake scan-groups --snapshot INVENTORY --coverage-dir DIR --catalog-sha256 HEX --pattern PATTERN LOCAL=LAKE_PATH...
 //! wc-lake export-pg idx.puffin --name http_url --out-dir DIR [--known-table wc_lake_known] [--large-inventory on]
 //! wc-lake stats-json idx.puffin --statistics-path s3://.../wc-<snapshot>.puffin
 //! ```
@@ -25,6 +27,8 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
 
+mod hydrate_cli;
+mod hydrate_http;
 mod identity_cli;
 mod refresh;
 mod segment_cli;
@@ -184,6 +188,7 @@ fn group_window(a: &Args, binding: &Binding) -> Result<Option<EventTimeWindow>, 
 
 fn run(cmd: &str, a: &Args) -> Result<(), String> {
     match cmd {
+        "publish-hydration" | "scan-groups" => hydrate_cli::run(cmd, a)?,
         "refresh-groups" => refresh::run(a)?,
         "index" | "index-groups" => {
             let views: Vec<View> = a

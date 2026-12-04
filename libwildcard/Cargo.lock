@@ -527,21 +527,53 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "libwildcard"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "arrow-array",
  "arrow-schema",
- "idna",
+ "bytes",
+ "libwildcard-antalya",
+ "libwildcard-core",
+ "libwildcard-quickwit",
  "lz4_flex",
  "parquet",
  "regex",
- "regex-automata",
- "regex-syntax",
  "serde",
  "serde_json",
  "sha2",
  "thiserror",
  "zstd 0.14.4",
+]
+
+[[package]]
+name = "libwildcard-antalya"
+version = "0.2.4"
+dependencies = [
+ "libwildcard-core",
+ "regex-syntax",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "libwildcard-core"
+version = "0.2.4"
+dependencies = [
+ "idna",
+ "regex",
+ "regex-automata",
+ "regex-syntax",
+ "thiserror",
+]
+
+[[package]]
+name = "libwildcard-quickwit"
+version = "0.2.4"
+dependencies = [
+ "libwildcard-core",
+ "serde_json",
 ]
 
 [[package]]
@@ -645,9 +677,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"
