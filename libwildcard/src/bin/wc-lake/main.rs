@@ -5,7 +5,7 @@
 //! wc-lake index   --column url --views raw,decoded,revdomain --snapshot-id N [--sequence-number N]
 //!                 [--field-id N] [--max-value-bytes 8192] --out idx.puffin LOCAL=LAKE_PATH...
 //! wc-lake index-groups --table-uuid UUID --column message --field-id N --guard id --guard-field-id N --out idx.puffin LOCAL=LAKE_PATH...
-//! wc-lake plan-groups idx.puffin --table-uuid UUID --column message --field-id N --guard FIELD --guard-field-id N [--guard-type int64|timestamp_us_utc] --kind K --view V --pattern P [--start-us START --end-us END [--unix-us-field-id N]]
+//! wc-lake plan-groups idx.puffin --table-uuid UUID --column message --field-id N --guard FIELD --guard-field-id N [--guard-type int64|timestamp_us_utc] --kind K --view V --pattern P [--start-us START --end-us END [--unix-us-field-id N] | --start-ns START --end-ns END]
 //! wc-lake refresh-groups --out-dir NEW_DIRECTORY [--reuse-groups OLD.puffin] <index-groups options> LOCAL=IMMUTABLE_LAKE_PATH...
 //! wc-lake refresh-search --out-dir NEW_DIRECTORY [--reuse-groups OLD --reuse-identities OLD] <index-groups options> --identity-guard event_id --identity-guard-field-id N LOCAL=IMMUTABLE_LAKE_PATH...
 //! wc-lake refresh-identities [--reuse-identities OLD.puffin] <index-identities options> LOCAL=IMMUTABLE_LAKE_PATH...
@@ -66,7 +66,10 @@ fn parse(args: &[String]) -> Result<Args, String> {
         if let Some(k) = args[i].strip_prefix("--") {
             let v = args.get(i + 1).ok_or(format!("--{k} needs a value"))?;
             if opt.insert(k.to_string(), v.clone()).is_some()
-                && matches!(k, "start-us" | "end-us" | "unix-us-field-id")
+                && matches!(
+                    k,
+                    "start-us" | "end-us" | "unix-us-field-id" | "start-ns" | "end-ns"
+                )
             {
                 return Err(format!("duplicate --{k}"));
             }
@@ -158,11 +161,35 @@ fn group_binding(a: &Args) -> Result<Binding, String> {
     })
 }
 
-fn group_window(a: &Args, binding: &Binding) -> Result<Option<EventTimeWindow>, String> {
+enum GroupWindow {
+    Unbounded,
+    Microseconds(EventTimeWindow),
+    Nanoseconds,
+}
+
+fn group_window(a: &Args, binding: &Binding) -> Result<GroupWindow, String> {
     let integer_field = a.opt.get("unix-us-field-id");
+    if a.opt.contains_key("start-ns") || a.opt.contains_key("end-ns") {
+        if a.opt.contains_key("start-us") || a.opt.contains_key("end-us") || integer_field.is_some()
+        {
+            return Err("a window must use a single time unit".into());
+        }
+        let start = a
+            .get("start-ns")?
+            .parse::<i64>()
+            .map_err(|_| "invalid --start-ns")?;
+        let end = a
+            .get("end-ns")?
+            .parse::<i64>()
+            .map_err(|_| "invalid --end-ns")?;
+        if start >= end {
+            return Err("window start must precede end".into());
+        }
+        return Ok(GroupWindow::Nanoseconds);
+    }
     let (start, end) = match (a.opt.get("start-us"), a.opt.get("end-us")) {
         (Some(start), Some(end)) => (start, end),
-        (None, None) if integer_field.is_none() => return Ok(None),
+        (None, None) if integer_field.is_none() => return Ok(GroupWindow::Unbounded),
         _ => return Err("a window requires both --start-us and --end-us".into()),
     };
     let field = match (binding.guard_type, integer_field) {
@@ -175,7 +202,7 @@ fn group_window(a: &Args, binding: &Binding) -> Result<Option<EventTimeWindow>, 
             return Err("--unix-us-field-id requires an Int64 guard".into());
         }
     };
-    Ok(Some(EventTimeWindow {
+    Ok(GroupWindow::Microseconds(EventTimeWindow {
         field,
         start_us: start.parse().map_err(|_| "invalid --start-us")?,
         end_us: end.parse().map_err(|_| "invalid --end-us")?,
@@ -183,6 +210,9 @@ fn group_window(a: &Args, binding: &Binding) -> Result<Option<EventTimeWindow>, 
 }
 
 fn run(cmd: &str, a: &Args) -> Result<(), String> {
+    if cmd != "plan-groups" && (a.opt.contains_key("start-ns") || a.opt.contains_key("end-ns")) {
+        return Err("--start-ns and --end-ns require plan-groups".into());
+    }
     match cmd {
         "refresh-groups" => refresh::run(a)?,
         "index" | "index-groups" => {
@@ -259,8 +289,13 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let pattern = a.get("pattern")?;
             let budget = PlanBudget::default();
             let plan = match group_window(a, &binding)? {
-                Some(window) => idx.plan_windowed(&binding, kind, pattern, view, window, budget),
-                None => idx.plan(&binding, kind, pattern, view, budget),
+                GroupWindow::Nanoseconds => {
+                    idx.plan_text_files(&binding, kind, pattern, view, budget)
+                }
+                GroupWindow::Microseconds(window) => {
+                    idx.plan_windowed(&binding, kind, pattern, view, window, budget)
+                }
+                GroupWindow::Unbounded => idx.plan(&binding, kind, pattern, view, budget),
             }
             .map_err(|e| e.to_string())?;
             let mut value = serde_json::to_value(&plan).map_err(|e| e.to_string())?;

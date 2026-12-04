@@ -240,6 +240,24 @@ declare that the field stores Unix microseconds. If the pattern supplies no
 grams, the time window alone can exclude groups. A selected group with unknown
 bounds keeps its entire file eligible.
 
+For Iceberg v3 `timestamptz_ns`, pass signed Unix nanoseconds as `--start-ns N
+--end-ns N` to `plan-groups`. An existing microsecond or Int64 sidecar can still
+exclude files through its text postings. Every candidate file is read in full.
+The Rust equivalent is `GroupIndex::plan_text_files`. Keep the original bounds
+in the query and compare signed ticks on the pinned Iceberg table.
+
+```sql
+WHERE toUnixTimestamp64Nano(event_time) >= toInt64('1791540000123456789')
+  AND toUnixTimestamp64Nano(event_time) <  toInt64('1791540000123456790')
+```
+
+This selects only the first of the two adjacent instants. On a v3 table
+partitioned by hour and tenant bucket, Antalya 26.8.34.20001 returned the
+row at −1 ns for the signed-tick filter `[-1, 0)`. Comparisons directly
+against `fromUnixTimestamp64Nano` constants missed that row with Iceberg
+partition pruning enabled on that build. The signed-tick filter also returned
+the expected row on Antalya 26.6.8.20004.
+
 Apply the candidate guard together with the original `event_time >= start`,
 `event_time < end`, and exact pattern predicate in every query branch. The
 emitted ranges are inclusive group bounds and may extend beyond the window.
