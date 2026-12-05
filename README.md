@@ -29,8 +29,9 @@ Nickel profile configures its gRPC endpoint, audited index mapping and S3 storag
 Antalya, build with `--no-default-features --features pg19,antalya`. [Build and install](docs/build.md) ·
 [Library integration](libwildcard/INTEGRATION.md) · [Nickel profile](config/hot-search.ncl)
 
-Huntr requires Quickwit for wildcard lookups over hot logs. Antalya reads
-pinned Iceberg history and serves verified originals to Lookout.
+Huntr defaults to Antalya for hot wildcard searches and pinned Iceberg
+history. Quickwit is an opt-in hot candidate index. Antalya serves verified
+originals to Lookout.
 [Which engine handles each step in Huntr](https://github.com/f1b0-gh/huntr#which-engine-handles-each-step)
 
 ## Measured performance
