@@ -3,7 +3,6 @@
 # chdb-core pins the embedded engine as well as the Python front end.
 chdb==4.5.1
 chdb-core==26.11.1
+# The extra selects the compatible native core for DayTransform in the lake fixture.
 pyiceberg[sql-sqlite,pyarrow,pyiceberg-core]==0.12.0
-# DayTransform uses the native partition transforms in the lake fixture.
-pyiceberg-core==0.10.1
 pyarrow==26.0.1
