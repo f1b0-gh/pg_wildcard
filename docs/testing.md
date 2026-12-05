@@ -269,4 +269,4 @@ graphs for default, per-backend, combined, codec and independent lake profiles,
 the optional native client and the three PG19 transports. CI also compiles
 the profiles independently. Run the [live native test](../crates/wildcard-quickwit-client/README.md#verification)
 against a disposable Quickwit 0.9.1 searcher. The [PG19 FDW tests](fdw.md)
-exercise SQL cursors, sealing, permissions and late failures. [Measured engine comparisons](../README.md#measured-performance)
+exercise SQL cursors, sealing, permissions and late failures. [Measured engine comparisons](performance.md#postgresql-19)
