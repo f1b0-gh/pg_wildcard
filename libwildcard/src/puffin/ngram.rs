@@ -122,13 +122,25 @@ impl NgramIndex {
         view: View,
     ) -> Result<Pruned<'_>, NgramError> {
         let m = Matcher::new(kind, pattern, view)?;
-        let n = self.files.len() as u32;
-        if !self.views.contains(&view) || m.plan.is_all() {
+        let Some(ids) = self.candidate_ordinals(&m) else {
             return Ok(Pruned {
                 files: self.files.iter().collect(),
                 used_index: false,
             });
+        };
+        Ok(Pruned {
+            files: ids.into_iter().map(|i| &self.files[i as usize]).collect(),
+            used_index: true,
+        })
+    }
+
+    /// Ordinals in this index, including every entry with unindexed values.
+    /// A missing usable plan requires scanning every entry.
+    pub(crate) fn candidate_ordinals(&self, m: &Matcher) -> Option<Vec<u32>> {
+        if !self.views.contains(&m.view) || m.plan.is_all() {
+            return None;
         }
+        let n = self.files.len() as u32;
         let lookup = |g: GramKey| match self.grams.binary_search_by_key(&g, |e| e.0) {
             Ok(i) => self.grams[i].1.as_slice(),
             Err(_) => &[],
@@ -147,10 +159,7 @@ impl NgramIndex {
         );
         ids.sort_unstable();
         ids.dedup();
-        Ok(Pruned {
-            files: ids.into_iter().map(|i| &self.files[i as usize]).collect(),
-            used_index: true,
-        })
+        Some(ids)
     }
 
     pub fn encode(&self) -> Vec<u8> {

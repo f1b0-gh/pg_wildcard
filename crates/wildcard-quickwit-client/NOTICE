@@ -1,0 +1,7 @@
+wildcard-quickwit-client
+Copyright 2026 The pg_wildcard Authors
+
+The protobuf field assignments in src/wire.rs implement the Quickwit v0.9.1
+quickwit.search protocol, Copyright 2021-Present Datadog, Inc., Apache-2.0.
+The implementation covers the LeafSearch fields used for sorted occurrence IDs.
+https://github.com/quickwit-oss/quickwit/blob/v0.9.1/quickwit/quickwit-proto/protos/quickwit/search.proto

@@ -1,0 +1,13 @@
+[package]
+name = "libwildcard-quickwit"
+version = "0.2.4"
+edition = "2024"
+rust-version = "1.99.1"
+license = "Apache-2.0"
+repository = "https://github.com/f1b0-gh/pg_wildcard"
+readme = "README.md"
+description = "Quickwit candidate planning for exact hot wildcard search"
+
+[dependencies]
+libwildcard-core = { path = "../libwildcard-core", version = "=0.2.4" }
+serde_json = "1"

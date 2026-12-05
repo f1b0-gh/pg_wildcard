@@ -4,7 +4,9 @@
 `wildcard_fdw` is a scan-only PostgreSQL foreign data wrapper for
 ClickHouse/Antalya search. It pushes exact search predicates, projects required
 columns and optionally prunes indexed lake files. Joins and aggregates remain
-local. It can coexist with pg_clickhouse for general analytics.
+local. Deployments using Quickwit can select the separate `quickwit_fdw` wrapper
+described in the [extension guide](../pg_wildcard/README.md).
+It can coexist with pg_clickhouse for general analytics.
 
 ```sql
 CREATE SERVER ch FOREIGN DATA WRAPPER wildcard_fdw
@@ -294,3 +296,101 @@ affected these small-query controls. Keep `flush_first` as the general default
 and choose a policy only with the required server capability and completion proof.
 Reuse pooled PostgreSQL backends when adaptive preparation matters: preferences
 are backend-local and expire 60 seconds after insertion even when frequently used.
+
+## PostgreSQL Quickwit candidate scans
+
+The `quickwit_fdw` table exposes `occurrence_id bigint, message text`. Install
+with `--no-default-features --features pg19,quickwit` for REST, or
+`pg19,quickwit-native` for the additional version-pinned LeafSearch transport.
+Add `antalya` when one installed library must support both wrappers.
+`wc_backend_enabled('quickwit-native')` identifies the optional gRPC profile.
+PostgreSQL applies the original `wc_match(message, pattern, 'raw')` qual.
+Unindexed, oversized, changed and unaudited rows come from the authoritative
+`wildcard_qw.original` relation under the statement snapshot.
+
+```sql
+CREATE SERVER qw FOREIGN DATA WRAPPER quickwit_fdw
+  OPTIONS (url 'https://quickwit.example', grpc_url 'https://searcher.example:7281');
+CREATE USER MAPPING FOR CURRENT_USER SERVER qw
+  OPTIONS (bearer_token '<rest-token>', leaf_bearer_token '<searcher-token>');
+CREATE FOREIGN TABLE logs(occurrence_id bigint, message text) SERVER qw
+  OPTIONS (index_id 'logs-2026-02', generation 'snapshot-420', transport 'leaf');
+SELECT wc_quickwit_seal('logs'::regclass);
+SELECT occurrence_id FROM logs WHERE wc_match(message, '*timeout*', 'raw')
+ORDER BY occurrence_id;
+```
+
+For REST, omit `grpc_url` and `leaf_bearer_token`. Both credentials are
+optional on a private anonymous service. Native bearer credentials require
+HTTPS, with operator system trust roots. The published index must be immutable
+for the duration of a scan. The native endpoint must be Quickwit 0.9.1 on a
+searcher authorized and able to serve **every** selected split. A missing split,
+protocol error, deadline or cancellation fails the statement. A provisional
+cursor page contains verified originals. Fetch to exhaustion or close
+successfully for terminal confirmation.
+
+| Table option | Execution |
+| --- | --- |
+| `transport 'compact'` (default) | Exact-count terms aggregation with signed occurrence-ID seek. Uses stored-hit continuation when the aggregation cannot safely represent a 64-bit ID. |
+| `transport 'hits'` | Stored-hit REST continuation with the sealed raw wildcard predicate. |
+| `transport 'leaf'` | Candidate IDs from the version-pinned native protocol. Uses full split/segment/document continuation, audited terms and split selection. |
+| `page_size` | Explicit 1–1,024 candidates per request. With the default compact/native configuration, start at 128 and grow to 1,024 on continuation. |
+
+Publishers first load immutable source IDs and messages into
+`wildcard_qw.original` for the generation, then commit a seal after all
+intended remote splits publish. The seal checks stored original text and
+required terms before marking each original covered. Changed originals become
+uncovered in the same PostgreSQL transaction. A reader subject to source or
+manifest row security scans only its visible originals.
+
+Export `config/hot-search.ncl` with `pg_projection_audit=true` to store the
+raw message and term evidence for PostgreSQL. `pg_transport='Leaf` enables
+both automatically. The storage endpoint, S3 bucket, region and path-style
+addressing are configurable. Supply RustFS or other S3 credentials to the
+Quickwit service. A REST reader can use a legacy sealed raw mapping. A native
+reader requires an audited term mapping and a seal published with its endpoint.
+
+Native sealing separately reads **every** pinned split's match-all ownership
+stream, joins occurrence IDs to the independently retrieved stored fields and
+PostgreSQL originals, then records authenticated per-split term summaries.
+It retains at most 128 summaries and 131,072 combined terms/overflow locators,
+with a 2 MiB limit on encoded evidence. Missing or invalid summaries keep
+the corresponding splits eligible. The row-level coverage check still routes
+every unaudited original locally. Each backend can reuse a single immutable
+catalog under its current role, endpoint credentials, generation and
+snapshot-visible manifest digest. Rescan reuse of projected originals is
+bounded to 4,096 rows/1 MiB within one statement.
+
+`EXPLAIN (ANALYZE, MEMORY)` reports actual candidate pages, REST calls and
+response-body bytes, native pages and protobuf-body bytes, selected/certified/
+sealed splits, original rows and projection batches/replays. Protobuf and REST
+counts exclude network framing. Read them alongside both first-page and
+complete cursor latency from the PostgreSQL client.
+
+### Restricting a Quickwit scan to occurrence IDs
+
+For a query such as the following, PostgreSQL can intersect the necessary
+terms with witnessed split ID ranges and restrict the local coverage-gap scan
+to the same signed interval.
+
+```sql
+SELECT occurrence_id FROM logs
+WHERE wc_match(message, '*timeout*', 'raw')
+  AND occurrence_id BETWEEN -319 AND 0
+ORDER BY occurrence_id;
+```
+
+The native publisher records the smallest and largest ID it actually observes
+for each immutable split during the complete ownership audit. Each receipt
+binds its bounds to the generation, source digest, field, split identity,
+footer offsets and document count. Missing, duplicate or stale receipts leave
+that split eligible. A range intersecting a split can contain unrelated IDs,
+so PostgreSQL keeps the original comparison and exact message predicate on
+every returned row.
+
+Constant comparisons with PostgreSQL's built-in integer `=`, `<`, `<=`, `>`
+and `>=` operators qualify in either operand order. The planner intersects
+conjuncts and handles both signed bigint endpoints. With a generic parameter
+or user-defined operator PostgreSQL evaluates the qual locally. `EXPLAIN`
+shows the recognized lower and upper bounds. `EXPLAIN ANALYZE` also shows how
+many native splits were selected from the sealed inventory.

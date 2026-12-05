@@ -62,13 +62,21 @@ jobs:
           sudo chmod a+rwx "$(/usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config --pkglibdir)" "$(/usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config --sharedir)/extension"
       - run: cargo install cargo-pgrx --version 0.19.4 --locked
       - run: cargo pgrx init --pg${{ matrix.pg }} /usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config
-      - run: cargo pgrx test pg${{ matrix.pg }} -p pg_wildcard --no-default-features --features pg${{ matrix.pg }} --cargo=--locked
+      - name: Check the default extension build on PostgreSQL 19
+        if: matrix.pg == 19
+        env:
+          PGRX_PG_CONFIG_PATH: /usr/lib/postgresql/19/bin/pg_config
+        run: |
+          cargo build --locked -p pg_wildcard --lib
+          cargo build --locked -p pg_wildcard --lib --no-default-features --features pg19,quickwit
+          cargo build --locked -p pg_wildcard --lib --no-default-features --features pg19,quickwit-native
+      - run: cargo pgrx test pg${{ matrix.pg }} -p pg_wildcard --no-default-features --features pg${{ matrix.pg }},antalya --cargo=--locked
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
       - name: FDW end-to-end (Postgres + wildcard_fdw + ClickHouse via chDB)
         run: |
           python3 -m pip install -r .github/requirements.txt
           python3 -m pip freeze
-          cargo pgrx install -p pg_wildcard --no-default-features --features pg${{ matrix.pg }} --pg-config /usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config --cargo=--locked
+          cargo pgrx install -p pg_wildcard --no-default-features --features pg${{ matrix.pg }},antalya --pg-config /usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config --cargo=--locked
           cargo build --locked --manifest-path libwildcard/Cargo.toml --features cold --bin wc-lake
           PATH=/usr/lib/postgresql/${{ matrix.pg }}/bin:$PATH python3 tests/fdw/run.py libwildcard/target/debug/wc-lake

@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
--- Run with psql -X -v ON_ERROR_STOP=1 on the owned PG18.6 C.UTF-8 fixture.
+-- Run with psql -X -v ON_ERROR_STOP=1 on the owned PostgreSQL C.UTF-8 fixture.
 -- Planning only: endpoint is deliberately unreachable, no native credentials.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pg_wildcard;

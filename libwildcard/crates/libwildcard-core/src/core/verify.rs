@@ -245,11 +245,11 @@ impl Matcher {
     /// A cache from any matcher is accepted and safely rebound when necessary.
     ///
     /// ```
-    /// use libwildcard::core::{Matcher, View};
+    /// use libwildcard_core::{Matcher, View};
     /// let matcher = Matcher::wildcard("*evil*", View::Lower)?;
     /// let mut cache = matcher.create_cache();
     /// assert!(matcher.is_match_with(&mut cache, b"EVIL.example"));
-    /// # Ok::<(), libwildcard::core::verify::MatchError>(())
+    /// # Ok::<(), libwildcard_core::verify::MatchError>(())
     /// ```
     pub fn is_match_with(&self, cache: &mut MatchCache, raw: &[u8]) -> bool {
         if !Arc::ptr_eq(&cache.owner, &self.identity) {

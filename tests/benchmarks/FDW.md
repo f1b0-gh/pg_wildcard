@@ -15,7 +15,7 @@ EXPLAIN consumes those rows without serializing a million PostgreSQL protocol
 rows to an application; application result transfer is outside this benchmark.
 HTTP-only engine measurements are a third path and are not this direct client.
 
-Use already owned PostgreSQL 18.6 and framing-capable Antalya fixtures with bearer
+Use already owned PostgreSQL 19.0 and framing-capable Antalya fixtures with bearer
 authentication and access to their genuine `system.query_log`. Export
 `ANTALYA_TEST_URL`, `ANTALYA_TEST_TOKEN`, and optionally `FDW_ENGINE_URL` for a
 container-visible address. Credentials are never stored in result artifacts.

@@ -37,14 +37,63 @@ Git; their raw evidence is available in checksummed release assets.
 Evidence for the current requalification has not been uploaded. Detailed
 experiments and private engine state belong in `.local/`.
 
+## Matched hot-log protocol
+
+The compact-index four-engine cohort used the first 98,304 July 1995 NASA
+HTTP records in archive order. Preserve the bytes of each raw line and use
+its one-based row number as the occurrence ID. The SHA-256 digest of the fixture’s JSONL projection is
+`03e10aff72e56ff104c6feda75c5e231ee4b635bd5b643508524ee531af336e5`. It serializes each `[id, raw_line]` pair with Python’s default `json.dumps`
+followed by a newline.
+Omit IDs 1,025 through 2,048 from every hot index and scan that coverage gap
+on every query. Use one Quickwit split, one Antalya MergeTree part, one
+Elasticsearch primary and one persistent Lucene JVM. Warm each engine,
+disable repeated-answer caches and use ascending occurrence IDs, a first
+batch of up to 512 and continuations up to 4,096. Start the caller clock
+before candidate retrieval, merge the gap in order and recheck all original
+values with libwildcard. Compare the full ordered ID sets to an independent
+exact scan. Interleave all four engines and patterns for twelve seeded
+rounds. For the pagination proof, reduce the initial batch to eight and
+require the late prefix match at ID 94,677 plus six uncovered prefix matches.
+The two-match Hubble query has only a completion time. Elasticsearch uses
+its public REST point-in-time search. The standalone Lucene worker uses an
+untokenized string field and sorted searchAfter. [Consolidated measurements](../../README.md#measured-performance) ·
+[NASA trace](https://ita.ee.lbl.gov/html/contrib/NASA-HTTP.html) ·
+[Elasticsearch wildcard field](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/keyword) ·
+[Apache Lucene](https://lucene.apache.org/core/)
+
 ## Current requalification
 
-The [single current performance table](../../README.md#measured-performance)
-uses a fresh 2026-11-24 nine-route cohort. It includes the promoted staged Rust
-executor alongside native SQL, the original-query PostgreSQL paths, and
-Elasticsearch. No latency values from the preceding eight-route or client-only
-studies are substituted into this table. The table rounds milliseconds; exact
-median/minimum/maximum values remain in the local summaries.
+The project README consolidates the hot-log and bulk-sweep measurements.
+The following nine-route cohort preserves the original sweep protocol and
+range for every route. [Consolidated comparison](../../README.md#measured-performance)
+
+### November 2026 sweep measurements
+
+**2026-11-24: nine routes measured together** on **1M documents, 1,000 wildcard
+rules and 10,000 exact row/indicator/view pairs**. URL-shaped corpora use shared
+or unrelated literals. One warmup, then seven repetitions in rotating order;
+values are **median [minimum, maximum] milliseconds**, rounded to whole ms.
+
+Antalya 26.8.34.20001 and Elasticsearch 9.5.6 each have four CPUs and 8 GiB.
+PostgreSQL is 18.6 / pgrx 0.19.4; both Rust routes use `antalya-rs 0.1.1`.
+Rust timings include IPC and complete delivery. EXPLAIN measures backend
+consumption; COPY includes delivery. Opt-in staging includes preflight,
+materialization, exact checks and cleanup.
+
+| Route | Shared literals | Unrelated literals |
+|---|---:|---:|
+| Native Antalya, single query / 4 threads | 1,896 [1,815, 2,196] | 2,105 [1,833, 2,452] |
+| Native Antalya, 4 indexed batches / 1 thread each | 777 [711, 1,028] | 1,251 [1,097, 1,553] |
+| Native Antalya, selective staging + 4 batches | 613 [508, 1,421] | 721 [626, 1,065] |
+| antalya-rs, single query, FlushFirst | 2,337 [2,010, 2,733] | 2,765 [2,323, 3,169] |
+| antalya-rs, selective staging + 4 batches, InBand reads | 647 [527, 1,350] | 742 [589, 2,552] |
+| PostgreSQL FDW, EXPLAIN request | 2,778 [2,615, 3,057] | 2,734 [2,259, 2,835] |
+| PostgreSQL FDW, complete binary COPY | 2,483 [2,265, 3,254] | 2,368 [2,246, 3,095] |
+| Elasticsearch wildcard, 1 concurrent search | 5,271 [2,790, 10,840] | 3,980 [2,342, 7,822] |
+| Elasticsearch wildcard, up to 4 concurrent searches | 1,331 [980, 2,223] | 1,010 [913, 1,623] |
+
+Local shared-host results; activity and caches remain uncontrolled. Result-delivering
+routes pass exact-pair checks; EXPLAIN uses row counts and identical-SQL COPY prechecks.
 
 ### Sweep protocol
 
@@ -672,7 +721,7 @@ PostgreSQL `EXPLAIN (ANALYZE, VERBOSE, TIMING OFF)`, and full PostgreSQL COPY.
 
 ```sh
 python3 tests/benchmarks/fdw_tuning.py \
-  --state .local/perf/antalya.private.json --pg-container wildcard-review-pg18 \
+  --state .local/perf/antalya.private.json --pg-container wildcard-review-pg19 \
   --worker .local/review-pg/target/release/examples/fdw_warm \
   --output .local/perf/block-controls \
   --blocks 1024,4096,16384 --policies in_band \

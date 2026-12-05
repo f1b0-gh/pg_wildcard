@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Publication boundaries for the two independently installable crates."""
+"""Publication boundaries for the library, optional backends and PostgreSQL extension."""
 from pathlib import Path
 import re
 import tomllib
@@ -8,11 +8,22 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 
 class ReleasePackages(unittest.TestCase):
+    def test_published_facade_and_project_share_the_measured_table(self):
+        tables = []
+        for name in ('README.md', 'libwildcard/README.md'):
+            doc = (ROOT / name).read_text()
+            parts = re.findall(r'<!-- backend-comparison:start -->\n(.*?)\n<!-- backend-comparison:end -->', doc, re.S)
+            self.assertEqual(len(parts), 1, name)
+            tables.append(parts[0])
+        self.assertEqual(*tables)
+
     def test_extension_uses_publishable_canonical_dependency(self):
         manifest = tomllib.loads((ROOT / 'pg_wildcard/Cargo.toml').read_text())
         deps = manifest['dependencies']
         self.assertIn('libwildcard', deps)
-        self.assertIn('hot', deps['libwildcard']['features'])
+        self.assertIn('libwildcard/antalya', manifest['features']['antalya'])
+        self.assertIn('libwildcard/quickwit', manifest['features']['quickwit'])
+        self.assertNotIn('features', deps['libwildcard'])
         self.assertFalse(set(deps) & {'wildcard-core', 'wildcard-ch', 'wildcard-puffin', 'wildcard-lake'})
 
     def test_extension_embedded_fixtures_are_inside_package(self):
@@ -24,7 +35,9 @@ class ReleasePackages(unittest.TestCase):
                 self.assertTrue(path.is_file(), str(path))
 
     def test_release_metadata_and_notices_are_self_contained(self):
-        for name in ('libwildcard', 'pg_wildcard'):
+        for name in ('libwildcard', 'pg_wildcard', 'libwildcard/crates/libwildcard-core',
+                     'libwildcard/crates/libwildcard-antalya', 'libwildcard/crates/libwildcard-quickwit',
+                     'crates/wildcard-quickwit-client'):
             package = ROOT / name
             manifest = tomllib.loads((package / 'Cargo.toml').read_text())['package']
             self.assertEqual(manifest['repository'], 'https://github.com/f1b0-gh/pg_wildcard')

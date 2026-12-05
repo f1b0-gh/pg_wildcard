@@ -1,18 +1,84 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Consumer integration
 
-Use the standalone package from crates.io:
+Select a backend from the 0.2.4 source workspace.
 
 ```toml
 [dependencies]
-libwildcard = { version = "0.2.3", default-features = false, features = ["hot"] }
+libwildcard = { path = "path/to/libwildcard", default-features = false, features = ["quickwit"] }
 ```
 
-For local development, replace the version with `path = "path/to/libwildcard"`.
+Use `libwildcard::hot::plan_raw_wildcard` to obtain the candidate predicate and an exact matcher. The `quickwit` feature links the shared core and the Quickwit planner. The `antalya` feature links the shared core and the Antalya SQL generator. Each builds independently of the database clients.
 
-Select `hot` for SQL generation, `puffin` for codecs or `cold` for Parquet indexing
-and the CLI. Default features provide only matching, gram planning and indicator
-handling. Rust 1.99.1 is pinned; Arrow/Parquet resolve to 59.3.3 in the lockfile.
+```rust
+# #[cfg(feature = "quickwit")]
+# fn example() -> Result<(), Box<dyn std::error::Error>> {
+use libwildcard::hot::{Backend, Candidate, plan_raw_wildcard};
+let frequencies = std::collections::BTreeMap::new();
+let plan = plan_raw_wildcard(Backend::QuickwitGrams(&frequencies), "*timeout*")?;
+if let Candidate::QuickwitQuery(query) = plan.candidate {
+    assert!(query.get("bool").is_some());
+}
+assert!(plan.matcher.is_match(b"connect timeout"));
+# Ok(())
+# }
+```
+
+For gram indexes, publish `quickwit::index_keys` as a raw-token array and mark overflow whenever the function returns `None`. Bind the index, frequency table and original locators to the same snapshot. Exhaust the complete candidate stream, scan uncovered files and verify every original. A raw-token layout needs a separate exact overflow check. Use `Backend::QuickwitLeafGrams` with a Quickwit 0.9.1 LeafSearch client to retrieve sorted occurrence IDs from fast fields. Bind each search to the published index UID, split inventory, footer offsets and mapping. Check the exact hit count, all split successes and ordered continuation on every page. An unsupported raw predicate requests a full local scan. A failed split or cancelled request cannot produce a completed result.
+
+### Repeated native Quickwit searches
+
+At publication, construct `quickwit::SplitAudit` or call `SplitSummary::audit`
+on independently verified original rows and their actual indexed terms. Admit
+the immutable inventory with `SplitCatalog::admit`. Signed summaries from
+storage need the publisher's authenticator when read back. Bind the snapshot,
+scope, source field and digest, mapping UID, split ID and footer offsets.
+Retain local coverage gaps and overflow IDs. An uncertified split stays eligible
+and the planner widens its remote predicate when the key evidence is unavailable.
+
+Load authorized original bytes once with `hot::native::ResidentOriginals::from_verified_rows`.
+Its row count and total payload budgets apply to each resident projection. At
+publication, call `NativeClient::audit_originals` to compare every signed
+ID from an unfiltered search across all splits to the independent source
+coverage list. A client with its own transport can stream the same check through
+`ResidentOriginals::audit_coverage`. An interrupted audit leaves the projection
+eligible only for an exact source scan. Reuse the seal for the same inventory. Use
+`RoutedSearch::plan` with that projection, catalog and exact pattern. The default
+uses split-key intersection with one remote term and grows the first 128 IDs up
+to 4,096 per continuation. `PageSizes` and `SplitOptions` can override these
+choices. Supply complete term frequencies and an independently calibrated
+`CandidateCutoff` to enable routing for broad queries. The source branch can
+scan the projection or the caller can use its snapshot-bound Ursus search.
+A generation mismatch falls back to the admitted originals.
+
+For an analyst-supplied signed occurrence-ID interval, pass
+`OccurrenceRange::new(lo, hi)` to `RoutedSearch::plan_scoped` or
+`LeafSearch::new_scoped` after checking that the constructor returned a range.
+The endpoints are inclusive. `NativeClient::audit_originals` records split
+ownership from witnessed hits. Publishers with their own transport can use
+`CoverageAudit::published_in(split_id, id)` for that same observation. A
+split with unknown bounds stays eligible. Boundary splits can return extra
+candidates, which advance the verified remote total and are filtered locally.
+The same interval constrains the exact source, overflow and uncovered rows.
+
+The separate `wildcard-quickwit-client` crate accepts a caller-authenticated
+channel and pinned index metadata. Its async `NativeClient::search_routed` takes
+a deadline and a batch consumer. On the Quickwit branch it checks every
+attempted split, signed ID, hit count and continuation and merges local rows in
+occurrence order. Returning `ControlFlow::Break(())` interrupts the search.
+Only a successful completion receipt establishes that every match was returned.
+For first-page-sensitive consumers, `NativeClient::set_first_page_policy`
+accepts `FirstPagePolicy::Overlap`. While the initial RPC is pending, the
+client can verify up to 4,096 of the earliest authorized originals. If it finds
+eight matches first, it delivers them provisionally, then checks them against
+the exhaustive stream and delivers each occurrence once. The default
+`RemoteOnly` avoids this extra scan.
+[Client and exercised service protocol](https://github.com/f1b0-gh/pg_wildcard/tree/main/crates/wildcard-quickwit-client)
+
+Use `quickwit,lake` or `antalya,lake` for backend-independent Parquet reads and
+`puffin` for codecs. The historical `cold` feature includes the Antalya lake
+SQL helpers and the CLI. Rust 1.99.1 is pinned and the lockfile resolves
+Arrow/Parquet to 59.3.3.
 
 | Compatibility import | Canonical import |
 |---|---|
