@@ -150,7 +150,7 @@ To upgrade 0.2.0–0.2.3 installations, install the 0.2.4 library and SQL files 
 The extension also declares PostgreSQL 14–17 features for compatibility checks.
 PostgreSQL 19 has paired Quickwit and Antalya SQL cursor timings. The earlier
 PostgreSQL 18.6 transport benchmark used a separate workload.
-[PG19 comparison](../README.md#measured-performance) ·
+[PG19 comparison](performance.md#postgresql-19) ·
 [PG18.6 transport measurements](../tests/benchmarks/results/2026-11-22/fdw/README.md)
 Each server major requires a separate build and test run; the presence of a
 feature or CI matrix entry is not proof of a successful deployment.

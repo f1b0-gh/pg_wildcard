@@ -56,16 +56,15 @@ rounds. For the pagination proof, reduce the initial batch to eight and
 require the late prefix match at ID 94,677 plus six uncovered prefix matches.
 The two-match Hubble query has only a completion time. Elasticsearch uses
 its public REST point-in-time search. The standalone Lucene worker uses an
-untokenized string field and sorted searchAfter. [Consolidated measurements](../../README.md#measured-performance) ·
+untokenized string field and sorted searchAfter. [Four-engine measurements](../../docs/performance.md#matched-hot-log-searches) ·
 [NASA trace](https://ita.ee.lbl.gov/html/contrib/NASA-HTTP.html) ·
 [Elasticsearch wildcard field](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/keyword) ·
 [Apache Lucene](https://lucene.apache.org/core/)
 
 ## Current requalification
 
-The project README consolidates the hot-log and bulk-sweep measurements.
 The following nine-route cohort preserves the original sweep protocol and
-range for every route. [Consolidated comparison](../../README.md#measured-performance)
+range for every route. [Hot-log and bulk-sweep results](../../docs/performance.md)
 
 ### November 2026 sweep measurements
 
@@ -223,7 +222,7 @@ Historical `.local/final-matrix-20261123/` evidence covers the paired FDW study:
 432 FDW records, 72 full-value controls and 84 earlier sweep records, including
 warmups. Its verifier rejects seven intentionally corrupted cases. These earlier local
 campaigns are not included in the archived assets below and do not supply the
-current nine-route README table.
+[nine-route sweep table](#november-2026-sweep-measurements).
 
 ## Selective staging and bounded parallelism
 
@@ -344,7 +343,7 @@ serialization, RSS is sampled, and the high-water mark covers the process lifeti
 ### Focused client results, 2026-11-24
 
 This earlier client-only study explains policy and staging effects. The current
-cross-engine comparison is the [nine-route README table](../../README.md#measured-performance).
+cross-engine comparison is the [nine-route sweep table](#november-2026-sweep-measurements).
 
 Both selective corpora have one million documents, 1,000 rules and 10,000 exact
 pairs. This separate cohort uses one warmup plus seven repetitions in rotating

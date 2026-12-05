@@ -7,11 +7,10 @@ The `libwildcard 0.2.4` facade supplies the matcher and optional backend code. T
 
 ## Performance qualification
 
-The repository's [single performance table](https://github.com/f1b0-gh/pg_wildcard/blob/main/README.md#measured-performance)
-compares nine native Antalya, antalya-rs, PostgreSQL and Elasticsearch routes.
-Opt-in batching and staging run outside the FDW; the FDW does not parallelize
-queries automatically. See the [benchmark protocol](https://github.com/f1b0-gh/pg_wildcard/blob/main/tests/benchmarks/README.md#current-requalification)
-for exact-result checks and shared-host measurement limits.
+The PostgreSQL 19 trials compare native and REST Quickwit with Antalya on ordered
+SQL cursors. The separate million-document sweep compares nine delivery routes.
+[PostgreSQL timings and storage costs](https://github.com/f1b0-gh/pg_wildcard/blob/main/docs/performance.md#postgresql-19) ·
+[Nine-route sweep measurements](https://github.com/f1b0-gh/pg_wildcard/blob/main/tests/benchmarks/README.md#november-2026-sweep-measurements)
 
 ## Build and install
 
