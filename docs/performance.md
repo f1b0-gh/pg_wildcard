@@ -96,7 +96,7 @@ files and produced the same catalog digest as all three complete rebuilds.
 | --- | ---: | ---: |
 | Huntr BM25, 4,096 originals, first ten / all 41 pages | 3.04 / 181.72 s assisted | 2.42 / 168.36 s request-local |
 
-Huntr keeps ranking scoped to the authorized originals. Both timed paths produced the same ordered IDs and scores. Investigator review times were unavailable.
+This experiment compared two ways to rank messages the analyst could already read in a completed hunt. Both returned the same ordered IDs and scores. Huntr shows results newest first by default, with optional BM25 in its analyst CLI. Investigator review times were unavailable. [Huntr ranking and access checks](https://github.com/f1b0-gh/huntr/blob/main/docs/hunt-relevance.md)
 
 ## Indicator sweeps
 

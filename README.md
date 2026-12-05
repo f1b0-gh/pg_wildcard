@@ -8,7 +8,7 @@ Iceberg files and Parquet row groups. [Search semantics](docs/semantics.md)
 
 ## Quick start
 
-Quickwit is the default hot backend. The Rust library includes its planner.
+The standalone Rust library uses the Quickwit planner by default.
 Use `default-features = false` for the matcher alone, or add `features = ["antalya"]`
 to that configuration for Antalya. Either backend can add `lake` for Parquet.
 
@@ -24,10 +24,14 @@ let plan = plan_raw_wildcard(Backend::QuickwitRaw, "*timeout*")?;
 assert!(plan.matcher.is_match(b"upstream timeout"));
 ```
 
-PostgreSQL 19 defaults to native Quickwit. The Nickel profile configures its
-gRPC endpoint, audited index mapping and S3 storage, including RustFS. For
+The pg_wildcard extension for PostgreSQL 19 defaults to native Quickwit. The
+Nickel profile configures its gRPC endpoint, audited index mapping and S3 storage, including RustFS. For
 Antalya, build with `--no-default-features --features pg19,antalya`. [Build and install](docs/build.md) ·
 [Library integration](libwildcard/INTEGRATION.md) · [Nickel profile](config/hot-search.ncl)
+
+Huntr explicitly selects Antalya for live tables and pinned Iceberg history.
+Its Quickwit trial used a secondary index for hot wildcard candidates.
+[Which engine handles each step in Huntr](https://github.com/f1b0-gh/huntr#which-engine-handles-each-step)
 
 ## Measured performance
 
