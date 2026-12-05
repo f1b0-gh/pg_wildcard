@@ -41,8 +41,8 @@ jobs:
             flags: --no-default-features --features antalya
           - name: Quickwit with independent Parquet hydration
             flags: --no-default-features --features quickwit,lake
-          - name: Quickwit only
-            flags: --no-default-features --features quickwit
+          - name: Matcher only
+            flags: --no-default-features
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

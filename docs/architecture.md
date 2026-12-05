@@ -33,8 +33,8 @@ add the following modules:
 | `puffin` | Puffin containers and candidate indexes |
 | `cold` | Parquet index construction and the `wc-lake` binary; includes `hot` and `puffin` |
 
-The default feature set is empty. The library generates SQL but does not own an
-HTTP execution client. The outer workspace contains the pgrx extension and
+The default build includes the Quickwit planner. Disabling default features
+selects the matcher alone. Database clients live outside the facade. The outer workspace contains the pgrx extension and
 `wildcard-core`, `wildcard-ch`, `wildcard-puffin` and `wildcard-lake` compatibility
 crates. Those crates re-export the canonical library types, are not publication
 targets, and do not maintain separate implementations. The legacy `wc-lake`

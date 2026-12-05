@@ -299,11 +299,11 @@ are backend-local and expire 60 seconds after insertion even when frequently use
 
 ## PostgreSQL Quickwit candidate scans
 
-The `quickwit_fdw` table exposes `occurrence_id bigint, message text`. Install
-with `--no-default-features --features pg19,quickwit` for REST, or
-`pg19,quickwit-native` for the additional version-pinned LeafSearch transport.
+The `quickwit_fdw` table exposes `occurrence_id bigint, message text`. The default PG19 build
+includes the version-pinned LeafSearch transport and REST. Build with
+`--no-default-features --features pg19,quickwit` for REST alone.
 Add `antalya` when one installed library must support both wrappers.
-`wc_backend_enabled('quickwit-native')` identifies the optional gRPC profile.
+`wc_backend_enabled('quickwit-native')` identifies a build with native gRPC support.
 PostgreSQL applies the original `wc_match(message, pattern, 'raw')` qual.
 Unindexed, oversized, changed and unaudited rows come from the authoritative
 `wildcard_qw.original` relation under the statement snapshot.
@@ -320,7 +320,7 @@ SELECT occurrence_id FROM logs WHERE wc_match(message, '*timeout*', 'raw')
 ORDER BY occurrence_id;
 ```
 
-For REST, omit `grpc_url` and `leaf_bearer_token`. Both credentials are
+For REST, select `transport 'compact'` or `transport 'hits'` and omit `grpc_url` and `leaf_bearer_token`. Both credentials are
 optional on a private anonymous service. Native bearer credentials require
 HTTPS, with operator system trust roots. The published index must be immutable
 for the duration of a scan. The native endpoint must be Quickwit 0.9.1 on a
@@ -331,9 +331,9 @@ successfully for terminal confirmation.
 
 | Table option | Execution |
 | --- | --- |
-| `transport 'compact'` (default) | Exact-count terms aggregation with signed occurrence-ID seek. Uses stored-hit continuation when the aggregation cannot safely represent a 64-bit ID. |
+| `transport 'compact'` (also used when omitted) | Exact-count terms aggregation with signed occurrence-ID seek. Uses stored-hit continuation when the aggregation cannot safely represent a 64-bit ID. |
 | `transport 'hits'` | Stored-hit REST continuation with the sealed raw wildcard predicate. |
-| `transport 'leaf'` | Candidate IDs from the version-pinned native protocol. Uses full split/segment/document continuation, audited terms and split selection. |
+| `transport 'leaf'` (Nickel default) | Candidate IDs from the version-pinned native protocol. Uses full split/segment/document continuation, audited terms and split selection. |
 | `page_size` | Explicit 1–1,024 candidates per request. With the default compact/native configuration, start at 128 and grow to 1,024 on continuation. |
 
 Publishers first load immutable source IDs and messages into

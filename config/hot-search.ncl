@@ -21,7 +21,7 @@ let ValidMergePolicy = std.contract.from_predicate (fun policy =>
   reuse_query_results | Bool | default = true,
   pg_projection_audit | Bool | default = pg_transport == 'Leaf,
   candidate_grams | Bool | default = pg_projection_audit,
-  pg_transport | [| 'Compact, 'Hits, 'Leaf |] | default = 'Compact,
+  pg_transport | [| 'Compact, 'Hits, 'Leaf |] | default = 'Leaf,
   split_cache | Bool | default = false,
   split_cache_size | String | default = "64M",
   # Empty settings delegate publication and compaction to the engine defaults.

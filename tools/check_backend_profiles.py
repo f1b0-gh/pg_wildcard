@@ -27,7 +27,6 @@ def graph(manifest, features):
         "--locked",
         "--manifest-path",
         str(manifest),
-        "--no-default-features",
         "--edges",
         "normal",
         "--prefix",
@@ -35,6 +34,8 @@ def graph(manifest, features):
         "--format",
         "{p}",
     ]
+    if features is not None:
+        args.append("--no-default-features")
     if features:
         args += ["--features", features]
     result = subprocess.check_output(args, cwd=ROOT, text=True)
@@ -43,6 +44,7 @@ def graph(manifest, features):
 
 def main():
     for features, backends in [
+        (None, {"libwildcard-quickwit"}),
         ("", set()),
         ("hot", {"libwildcard-antalya"}),
         ("antalya", {"libwildcard-antalya"}),
@@ -116,12 +118,14 @@ def main():
         ),
     ]:
         deps = graph(ROOT / "pg_wildcard/Cargo.toml", "pg19," + feature)
+        if feature == "quickwit-native" and graph(ROOT / "pg_wildcard/Cargo.toml", None) != deps:
+            raise SystemExit("the default extension must match the PG19 native Quickwit profile")
         if not required <= deps or forbidden & deps:
             raise SystemExit(
                 f"unexpected PG19 {feature} dependencies: missing={required - deps}, present={forbidden & deps}"
             )
     print(
-        "Nine facade graphs, the native transport and three PG19 backend graphs passed."
+        "Default and explicit facade, native-client and PostgreSQL backend profiles passed."
     )
 
 

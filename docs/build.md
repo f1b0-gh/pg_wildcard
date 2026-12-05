@@ -22,13 +22,14 @@ From the repository root:
 ```sh
 cargo test --locked --manifest-path libwildcard/Cargo.toml
 cargo test --locked --manifest-path libwildcard/Cargo.toml --workspace --all-features
-cargo build --locked --manifest-path libwildcard/Cargo.toml --features cold --bin wc-lake
+cargo build --locked --manifest-path libwildcard/Cargo.toml --no-default-features --features cold --bin wc-lake
 cargo package --locked --manifest-path libwildcard/Cargo.toml --workspace --all-features
 ```
 
 The standalone workspace builds the facade, shared core and two optional
-backend crates into `libwildcard/target`. Select `quickwit` or `antalya` for a
-single hot backend. Add `lake` to either selection for Parquet hydration or
+backend crates into `libwildcard/target`. Quickwit is the default. Use
+`--no-default-features --features antalya` for Antalya alone or
+`--no-default-features` for the matcher alone. Add `lake` to either selection for Parquet hydration or
 `puffin` for the index codecs. The earlier `hot` alias selects Antalya, and
 `cold` also supplies its lake SQL helpers and the historical `wc-lake` CLI.
 The optional `wildcard-quickwit-client` package is a sibling in the outer
@@ -53,17 +54,18 @@ table when creating it.
 
 ```sh
 nickel export config/hot-search.ncl --field selected.node -- 'endpoint="http://rustfs:9000"'
-nickel export config/hot-search.ncl --field selected.index -- pg_projection_audit=true
+nickel export config/hot-search.ncl --field selected.index
 nickel export config/hot-search.ncl --field selected -- "backend='Antalya"
 nickel export config/hot-search.ncl --field postgres -- 'quickwit_url="https://search.internal"'
 ```
 
-By default PostgreSQL uses the compact HTTP transport and the raw mapping.
-Set `pg_transport='Leaf` when deploying the native Quickwit 0.9.1 client. This
-exports its gRPC endpoint and stores the original message and candidate keys
-required for the projection audit. On HTTP transports, `pg_projection_audit=true`
-also enables candidate keys by default. Include those keys and the overflow
-flag in publications using that mapping.
+The default PG19 build includes the Quickwit 0.9.1 native client. Nickel exports
+the REST and gRPC endpoints, sets the table transport to `leaf`, and stores the
+original message and candidate keys for the projection audit. Publish those
+keys and the overflow flag, then seal the generation before querying the index.
+For the compact REST profile, set `pg_transport='Compact`. Its raw mapping can
+enable candidate keys with `pg_projection_audit=true`. Keep that explicit
+transport when regenerating configuration for an existing compact index.
 
 The optional `quickwit_indexing` fields configure the publication interval,
 target split size in documents, and merge policy. Omitting the fields inherits
@@ -127,7 +129,7 @@ cargo pgrx install -p pg_wildcard \
   --pg-config "$PGRX_PG_CONFIG_PATH" --cargo=--locked
 ```
 
-The default Cargo feature is `pg19`. To build for PostgreSQL 18.6, select its binaries and enable only `pg18`.
+The default features are `pg19,quickwit-native`. Select `--no-default-features --features pg19,quickwit` for REST alone or `pg19,antalya` with that flag for Antalya alone. For PostgreSQL 18.6, select its binaries and the desired backend explicitly.
 
 ```sh
 export PGRX_PG_CONFIG_PATH=/path/to/postgresql-18.6/bin/pg_config
@@ -145,7 +147,12 @@ as a non-root user. In the intended database, enable the extension explicitly:
 CREATE EXTENSION pg_wildcard;
 ```
 
-To upgrade 0.2.0–0.2.3 installations, install the 0.2.4 library and SQL files built with the Antalya profile, reconnect, then run `ALTER EXTENSION pg_wildcard UPDATE TO '0.2.4'`. Include the Quickwit feature in the build to enable its foreign data wrapper in the same database. Query `wc_backend_enabled('quickwit')` to see which library the backend loaded.
+When replacing an installed library that serves Antalya foreign tables or SQL
+functions, retain `antalya` in the build. Use `--features antalya` to enable both
+backends or `--no-default-features --features pg19,antalya` for Antalya alone.
+For a 0.2.0–0.2.3 installation, install the 0.2.4 library and SQL files, reconnect,
+then run `ALTER EXTENSION pg_wildcard UPDATE TO '0.2.4'`. Query
+`wc_backend_enabled('quickwit-native')` to check the loaded binary.
 
 The extension also declares PostgreSQL 14–17 features for compatibility checks.
 PostgreSQL 19 has paired Quickwit and Antalya SQL cursor timings. The earlier

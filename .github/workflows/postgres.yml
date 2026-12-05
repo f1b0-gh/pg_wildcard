@@ -69,7 +69,7 @@ jobs:
         run: |
           cargo build --locked -p pg_wildcard --lib
           cargo build --locked -p pg_wildcard --lib --no-default-features --features pg19,quickwit
-          cargo build --locked -p pg_wildcard --lib --no-default-features --features pg19,quickwit-native
+          cargo pgrx test pg19 -p pg_wildcard --cargo=--locked
       - run: cargo pgrx test pg${{ matrix.pg }} -p pg_wildcard --no-default-features --features pg${{ matrix.pg }},antalya --cargo=--locked
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
@@ -78,5 +78,5 @@ jobs:
           python3 -m pip install -r .github/requirements.txt
           python3 -m pip freeze
           cargo pgrx install -p pg_wildcard --no-default-features --features pg${{ matrix.pg }},antalya --pg-config /usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config --cargo=--locked
-          cargo build --locked --manifest-path libwildcard/Cargo.toml --features cold --bin wc-lake
+          cargo build --locked --manifest-path libwildcard/Cargo.toml --no-default-features --features cold --bin wc-lake
           PATH=/usr/lib/postgresql/${{ matrix.pg }}/bin:$PATH python3 tests/fdw/run.py libwildcard/target/debug/wc-lake
