@@ -28,17 +28,20 @@ class HotSearchProfileTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
-    def test_default_and_leaf_field_mappings(self):
-        index = self.render("selected.index")
+    def test_explicit_compact_field_mapping(self):
+        compact = "pg_transport='Compact"
+        index = self.render("selected.index", compact)
         self.assertNotIn("indexing_settings", index)
         mapping = {row["name"]: row for row in index["doc_mapping"]["field_mappings"]}
         self.assertFalse(mapping["message"]["stored"])
         self.assertNotIn("keys", mapping)
         self.assertEqual(
-            self.render("postgres")["table_options"]["transport"], "compact"
+            self.render("postgres", compact)["table_options"]["transport"], "compact"
         )
 
+    def test_default_and_explicit_leaf_profiles(self):
         for options in [
+            (),
             ("pg_transport='Leaf",),
             (
                 "pg_transport='Leaf",

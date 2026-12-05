@@ -59,9 +59,9 @@ An arbitrary newer engine is not accepted by this tool. The framing-setting
 check proves availability of a setting, not successful terminal proof delivery.
 Re-run the client qualification for the actual transport before deployment.
 
-For consumers installing PostgreSQL, separately build/install the extension
-with `cargo pgrx install -p pg_wildcard --pg-config <pg19-pg_config>` and test
-with `cargo pgrx test pg19 -p pg_wildcard`. The default target is PostgreSQL 19.0.
+For this Antalya deployment, use `--no-default-features --features pg19,antalya`
+with both `cargo pgrx install -p pg_wildcard --pg-config <pg19-pg_config>` and
+`cargo pgrx test pg19 -p pg_wildcard`. The default PG19 deployment uses Quickwit.
 Use your deployment's protected libpq service configuration and inspect
 `SHOW server_version` and `SELECT extname, extversion FROM pg_extension`.
 Do not automatically run `ALTER EXTENSION UPDATE`: package availability and

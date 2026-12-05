@@ -16,7 +16,7 @@ SQL cursors. The separate million-document sweep compares nine delivery routes.
 
 This crate supplies extension source. It requires Rust 1.99.1, cargo-pgrx 0.19.4,
 PostgreSQL server headers, a C compiler, Clang/libclang and ICU headers.
-The default Cargo feature in this source tree targets PostgreSQL 19.0.
+The default build targets PostgreSQL 19.0 with native Quickwit (`pg19,quickwit-native`).
 From the `pg_wildcard` crate directory, run the following commands.
 
 ```sh
@@ -39,7 +39,7 @@ CREATE EXTENSION pg_wildcard;
 SELECT wc_match('https://example.org/admin', '*/admin', 'raw');
 ```
 
-To upgrade a 0.2.0–0.2.3 installation, install the 0.2.4 library and SQL files built with `antalya`, reconnect and run the update. Include both `antalya,quickwit` in the build to add Quickwit to that database. A fresh Quickwit-only installation can use a separate PostgreSQL installation or container.
+To upgrade a 0.2.0–0.2.3 installation, install the 0.2.4 library and SQL files built with `antalya`, reconnect and run the update. Use `--features antalya` to retain the Antalya functions and FDW alongside native Quickwit. A fresh Quickwit-only installation can use a separate PostgreSQL installation or container.
 
 ```sql
 ALTER EXTENSION pg_wildcard UPDATE TO '0.2.4';
@@ -47,7 +47,7 @@ SELECT wc_backend_enabled('antalya'), wc_backend_enabled('quickwit');
 ```
 
 The package also declares PostgreSQL 14–17 features; each server major requires its
-own build and qualification. The FDW requires an Antalya endpoint and a bearer
+own build and qualification. The Antalya FDW requires an Antalya endpoint and a bearer
 user mapping. Compression is not exposed as a production FDW option.
 
 See the repository's [build guide](https://github.com/f1b0-gh/pg_wildcard/blob/main/docs/build.md),
@@ -57,16 +57,19 @@ License and third-party notices are included in this package.
 
 ## Quickwit foreign scans
 
-Build the PG19 extension with `--no-default-features --features pg19,quickwit` for Quickwit. Select `pg19,antalya` for the existing Antalya functions and Arrow FDW. A `pg19`-only build provides the local matcher and lake candidate functions. The Quickwit build uses the official JSON/HTTP search API with bounded, interruptible requests.
+The default build supports native Quickwit 0.9.1 candidate searches and REST.
+Use `--no-default-features --features pg19,quickwit` for REST alone. With the
+same flag, select `pg19,antalya` for the Antalya functions and Arrow FDW, or
+`pg19` for local matching and lake candidate functions.
 
-The publisher loads original occurrence IDs and messages into a PostgreSQL hot projection for one snapshot. The Quickwit index stores `occurrence_id` as a stored `i64` fast field and `message` as stored, indexed `text` with the `raw` tokenizer. Use a distinct generation when publishing another snapshot. The generation key binds one audited source projection to an index UID, mapping UID and complete published split inventory.
+The publisher loads original occurrence IDs and messages into a PostgreSQL hot projection for one snapshot. The Quickwit index stores `occurrence_id` as a stored `i64` fast field and `message` as stored, indexed `text` with the `raw` tokenizer. The native profile also requires stored candidate keys, an overflow flag and a sealed split inventory. Use a distinct generation when publishing another snapshot. The generation key binds one audited source projection to an index UID, mapping UID and complete published split inventory.
 
 ```sql
 CREATE SERVER hot_qw FOREIGN DATA WRAPPER quickwit_fdw
-  OPTIONS (url 'https://quickwit.example.org');
+  OPTIONS (url 'https://quickwit.example.org', grpc_url 'https://quickwit.example.org:7281');
 CREATE USER MAPPING FOR CURRENT_USER SERVER hot_qw;
 CREATE FOREIGN TABLE hot_logs (occurrence_id bigint, message text)
-  SERVER hot_qw OPTIONS (index_id 'logs-20261205', generation 'snapshot-123', page_size '128');
+  SERVER hot_qw OPTIONS (index_id 'logs-20261205', generation 'snapshot-123', transport 'leaf');
 -- The publisher loads the full authoritative projection, including any gaps.
 INSERT INTO wildcard_qw.original (generation, occurrence_id, message)
 VALUES ('snapshot-123', 1, 'net-example');

@@ -7,12 +7,15 @@ its own, without PostgreSQL, a network client or sibling source checkouts.
 
 | Feature | Modules | Purpose |
 |---|---|---|
-| Default | `core` | Byte-oriented views, wildcard/LIKE/RE2 matching, gram plans and indicators |
-| `quickwit` | `core`, `quickwit`, `hot` | Raw wildcard and byte-gram Quickwit candidates with exact verification |
+| `--no-default-features` | `core` | Byte-oriented views, wildcard/LIKE/RE2 matching, gram plans and indicators |
+| `quickwit` (default) | `core`, `quickwit`, `hot` | Raw wildcard and byte-gram Quickwit candidates with exact verification |
 | `antalya` (alias `hot`) | `core`, `antalya`, `hot` | ClickHouse/Antalya predicates, view/index DDL, sweeps and watchlists |
 | `puffin` | `core`, `puffin` | Puffin codecs and file, row-group, identity and segment indexes |
 | `lake` | `core`, `puffin`, `lake` | Backend-independent Parquet indexing and verified selective hydration |
 | `cold` | `core`, `puffin`, `lake`, `antalya` | Parquet indexing/refresh and the `wc-lake` CLI |
+
+Cargo features are additive. Use `default-features = false` when selecting an
+Antalya-only or lake-only profile.
 
 ```rust
 use libwildcard::core::{Matcher, View};
@@ -101,7 +104,7 @@ cargo test --locked --workspace --all-features
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
 cargo package --locked --workspace --all-features
-cargo build --locked --features cold --bin wc-lake
+cargo build --locked --no-default-features --features cold --bin wc-lake
 ```
 
 Build the 0.2.4 facade and its backend crates from this workspace. See [consumer integration](INTEGRATION.md) and [tests](tests/README.md).
@@ -120,7 +123,7 @@ migration. Compare ingestion, storage, broad scans and selective queries before
 choosing the profile; no universal speedup is promised.
 
 ```sh
-cargo run --locked --features hot --example print_ddl -- --selective-layout
+cargo run --locked --no-default-features --features hot --example print_ddl -- --selective-layout
 ```
 
 See [LICENSE](LICENSE) and [NOTICE](NOTICE) for redistribution terms.

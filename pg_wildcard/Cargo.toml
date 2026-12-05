@@ -13,7 +13,7 @@ exclude = [".local/**", "target/**", "*.log", "tests/benchmarks/**"]
 crate-type = ["cdylib", "lib"]
 
 [features]
-default = ["pg19", "antalya"]
+default = ["pg19", "quickwit-native"]
 antalya = ["libwildcard/antalya", "dep:antalya-rs", "dep:arrow-array", "dep:arrow-schema", "dep:tokio", "dep:chrono", "dep:uuid"]
 quickwit = ["libwildcard/quickwit", "dep:reqwest", "dep:serde_json", "dep:tokio", "tokio/macros"]
 quickwit-native = ["quickwit", "dep:wildcard-quickwit-client", "dep:tonic", "dep:sha2", "dep:base64"]

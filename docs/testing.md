@@ -51,10 +51,10 @@ pipeline:
 ```bash
 set -euo pipefail
 for seed in 1 42 1234; do
-  cargo run --locked -q --manifest-path libwildcard/Cargo.toml --features hot --example difftest_gen -- "$seed" |
+  cargo run --locked -q --manifest-path libwildcard/Cargo.toml --no-default-features --features hot --example difftest_gen -- "$seed" |
     python3 libwildcard/tests/differential/run.py
 done
-cargo build --locked --manifest-path libwildcard/Cargo.toml --features cold --bin wc-lake --example lake_scale_fixture
+cargo build --locked --manifest-path libwildcard/Cargo.toml --no-default-features --features cold --bin wc-lake --example lake_scale_fixture
 python3 libwildcard/tests/lake/iceberg_e2e.py libwildcard/target/debug/wc-lake \
   libwildcard/target/debug/examples/lake_scale_fixture
 ```
@@ -119,7 +119,7 @@ requires Docker and its exact image already present locally, refuses image
 downloads, checks the server version and removes only its own container:
 
 ```sh
-cargo build --locked --manifest-path libwildcard/Cargo.toml --features hot --example difftest_gen
+cargo build --locked --manifest-path libwildcard/Cargo.toml --no-default-features --features hot --example difftest_gen
 python3 libwildcard/tests/differential/qualify_antalya.py libwildcard/target/debug/examples/difftest_gen
 ```
 
@@ -166,12 +166,13 @@ See [transport checks](../tests/transport/README.md) and
 
 The default qualification target is PostgreSQL **19.0** with pgrx **0.19.4**.
 Initialize pgrx against that installation as described in
-[build setup](build.md), then run as a non-root user:
+[build setup](build.md). Run the default Quickwit tests, then install the Antalya
+profile for the chDB FDW suite. Run these commands as a non-root user.
 
 ```sh
 cargo pgrx test pg19 -p pg_wildcard --cargo=--locked
-cargo pgrx install -p pg_wildcard --pg-config "$PGRX_PG_CONFIG_PATH" --cargo=--locked
-cargo build --locked --manifest-path libwildcard/Cargo.toml --features cold --bin wc-lake
+cargo pgrx install -p pg_wildcard --no-default-features --features pg19,antalya --pg-config "$PGRX_PG_CONFIG_PATH" --cargo=--locked
+cargo build --locked --manifest-path libwildcard/Cargo.toml --no-default-features --features cold --bin wc-lake
 PATH="$PGBIN:$PATH" python3 tests/fdw/run.py libwildcard/target/debug/wc-lake
 ```
 

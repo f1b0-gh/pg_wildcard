@@ -15,8 +15,8 @@ case "$("$PGRX_PG_CONFIG_PATH" --version)" in
 esac
 export PGBIN="$("$PGRX_PG_CONFIG_PATH" --bindir)"
 cargo pgrx init --pg19 "$PGRX_PG_CONFIG_PATH"
-cargo pgrx test pg19 -p pg_wildcard --cargo=--locked
-cargo pgrx install -p pg_wildcard --pg-config "$PGRX_PG_CONFIG_PATH" --cargo=--locked
+cargo pgrx test pg19 -p pg_wildcard --no-default-features --features pg19,antalya --cargo=--locked
+cargo pgrx install -p pg_wildcard --no-default-features --features pg19,antalya --pg-config "$PGRX_PG_CONFIG_PATH" --cargo=--locked
 python3 ../antalya-rs/scripts/fixture.py python3 tests/fdw/antalya.py
 ```
 

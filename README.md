@@ -8,12 +8,13 @@ Iceberg files and Parquet row groups. [Search semantics](docs/semantics.md)
 
 ## Quick start
 
-The standalone matcher has no backend dependencies. Select `antalya` or
-`quickwit` in Cargo and add `lake` to either for Parquet hydration.
+Quickwit is the default hot backend. The Rust library includes its planner.
+Use `default-features = false` for the matcher alone, or add `features = ["antalya"]`
+to that configuration for Antalya. Either backend can add `lake` for Parquet.
 
 ```toml
 [dependencies]
-libwildcard = { path = "libwildcard", default-features = false, features = ["quickwit"] }
+libwildcard = { path = "libwildcard" }
 ```
 
 ```rust
@@ -23,9 +24,9 @@ let plan = plan_raw_wildcard(Backend::QuickwitRaw, "*timeout*")?;
 assert!(plan.matcher.is_match(b"upstream timeout"));
 ```
 
-PostgreSQL 19 defaults to Antalya. Select `pg19,quickwit` for REST or
-`pg19,quickwit-native` for gRPC with `--no-default-features`. Nickel configures
-the backend and S3 endpoint, including RustFS. [Build and install](docs/build.md) ·
+PostgreSQL 19 defaults to native Quickwit. The Nickel profile configures its
+gRPC endpoint, audited index mapping and S3 storage, including RustFS. For
+Antalya, build with `--no-default-features --features pg19,antalya`. [Build and install](docs/build.md) ·
 [Library integration](libwildcard/INTEGRATION.md) · [Nickel profile](config/hot-search.ncl)
 
 ## Measured performance

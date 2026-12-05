@@ -10,7 +10,7 @@ description = "Wildcard search with selectable Antalya and Quickwit backends and
 exclude = [".local/**", ".venv/**", "**/__pycache__/**", "*.log", "target/**", "wc_iceberg_*/**", "tests/benchmarks/**"]
 
 [features]
-default = []
+default = ["quickwit"]
 hot = ["antalya"]
 antalya = ["dep:libwildcard-antalya", "dep:thiserror"]
 quickwit = ["dep:libwildcard-quickwit", "dep:thiserror"]
