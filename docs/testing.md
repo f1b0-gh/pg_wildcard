@@ -78,6 +78,15 @@ its temporary directory on success; failures retain it for inspection. Run from
 `.local/` with absolute executable/script paths to keep experiment artifacts
 there.
 
+For a local Iceberg v3 control, Apache Iceberg Java 1.12.0 wrote two records
+under spec 0, added an identity partition on `tenant`, and appended one record
+under spec 1. A separate Puffin deletion vector targeted position 0 in the
+original spec-0 file. The Java reader returned `new-keep`, `old-delete`, and
+`old-keep` in the parent and `new-keep`, `old-keep` in the child. Both Antalya
+26.6.8.20004 and 26.8.34.20001 matched those identities in all 32 queries per
+engine, covering four search patterns, both snapshots, full or partial text
+index coverage, and pruning on or off.
+
 The position-delete regression targets a file written under the current
 partition spec, with older-spec data still in the same snapshot. In a separate
 local Iceberg v2 fixture, both chDB 4.5.1 (ClickHouse 26.11.1.1) and native
