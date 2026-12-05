@@ -68,13 +68,13 @@ three rows use the same 98,304 NASA logs and compact indexes. The last two are
 separate trials. A dash means the engine was outside that comparison.
 
 <!-- backend-comparison:start -->
-| Workload | Quickwit | Antalya | Elasticsearch | Lucene | Ursus |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Hostname prefix `net-*` (197) | 30.8 / 30.8 | 63.3 / 63.4 | 102.2 / 102.3 | **8.5 / 8.5** | — |
-| Selective substring `*landing*` (160) | **43.7 / 43.7** | 185.1 / 185.2 | 129.9 / 130.0 | 243.7 / 243.7 | — |
-| Dense substring `*images*` (42,171) | **52.7** / 893.5 | 73.3 / **325.8** | 132.3 / 4,127.0 | 166.9 / 1,733.2 | — |
-| Ten splits, `*landing*` | 13 / 13 | 50 / 96 | — | — | 69 / 183 resident |
-| PG19, ID range, `*HTTP*` (319) | **9.6** / 33.8 | 28.1 / **29.7** | — | — | — |
+| Workload | Quickwit | Antalya | Elasticsearch | Lucene |
+| --- | ---: | ---: | ---: | ---: |
+| Hostname prefix `net-*` (197) | 30.8 / 30.8 | 63.3 / 63.4 | 102.2 / 102.3 | **8.5 / 8.5** |
+| Selective substring `*landing*` (160) | **43.7 / 43.7** | 185.1 / 185.2 | 129.9 / 130.0 | 243.7 / 243.7 |
+| Dense substring `*images*` (42,171) | **52.7** / 893.5 | 73.3 / **325.8** | 132.3 / 4,127.0 | 166.9 / 1,733.2 |
+| Ten splits, `*landing*` | 13 / 13 | 50 / 96 | — | — |
+| PG19, ID range, `*HTTP*` (319) | **9.6** / 33.8 | 28.1 / **29.7** | — | — |
 <!-- backend-comparison:end -->
 
 [Full measurements and benchmark conditions](https://github.com/f1b0-gh/pg_wildcard/blob/main/docs/performance.md)
