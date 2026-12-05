@@ -64,6 +64,40 @@ pub struct Binding {
     #[serde(default, skip_serializing_if = "GuardType::is_int64")]
     pub guard_type: GuardType,
 }
+impl Binding {
+    pub(crate) fn validate(&self) -> Result<(), Error> {
+        let identifier = |v: &str| {
+            !v.is_empty()
+                && v.len() <= 128
+                && v.bytes().enumerate().all(|(i, c)| {
+                    c == b'_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit())
+                })
+        };
+        let uuid = self.table_uuid.as_bytes();
+        ensure(
+            uuid.len() == 36
+                && uuid.iter().enumerate().all(|(i, c)| {
+                    if [8, 13, 18, 23].contains(&i) {
+                        *c == b'-'
+                    } else {
+                        c.is_ascii_hexdigit()
+                    }
+                }),
+            "table UUID",
+        )?;
+        ensure(
+            identifier(&self.column) && identifier(&self.guard) && self.column != self.guard,
+            "column names",
+        )?;
+        ensure(
+            self.column_field_id > 0
+                && self.guard_field_id > 0
+                && self.column_field_id != self.guard_field_id,
+            "field IDs",
+        )?;
+        Ok(())
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DataFile {
@@ -211,33 +245,7 @@ impl GroupIndex {
         use std::collections::BTreeSet;
         let h = &self.header;
         let b = &h.binding;
-        let identifier = |v: &str| {
-            !v.is_empty()
-                && v.len() <= 128
-                && v.bytes().enumerate().all(|(i, c)| {
-                    c == b'_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit())
-                })
-        };
-        let uuid = b.table_uuid.as_bytes();
-        ensure(
-            uuid.len() == 36
-                && uuid.iter().enumerate().all(|(i, c)| {
-                    if [8, 13, 18, 23].contains(&i) {
-                        *c == b'-'
-                    } else {
-                        c.is_ascii_hexdigit()
-                    }
-                }),
-            "table UUID",
-        )?;
-        ensure(
-            identifier(&b.column) && identifier(&b.guard) && b.column != b.guard,
-            "column names",
-        )?;
-        ensure(
-            b.column_field_id > 0 && b.guard_field_id > 0 && b.column_field_id != b.guard_field_id,
-            "field IDs",
-        )?;
+        b.validate()?;
         ensure(
             h.files.len() <= MAX_FILES && h.groups.len() <= MAX_GROUPS,
             "coverage budget",
@@ -320,6 +328,29 @@ impl GroupIndex {
         budget: PlanBudget,
     ) -> Result<Plan, Error> {
         self.plan_inner(binding, kind, pattern, view, None, budget)
+    }
+
+    /// Use only the text postings when the query clock differs from the guard clock.
+    /// A matching group admits its entire file. Unindexed paths remain eligible.
+    pub fn plan_text_files(
+        &self,
+        binding: &Binding,
+        kind: Kind,
+        pattern: &str,
+        view: View,
+        budget: PlanBudget,
+    ) -> Result<Plan, Error> {
+        let mut plan = self.plan(binding, kind, pattern, view, budget)?;
+        for file in &mut plan.files {
+            if file
+                .ranges
+                .as_ref()
+                .is_some_and(|ranges| !ranges.is_empty())
+            {
+                file.ranges = None;
+            }
+        }
+        Ok(plan)
     }
 
     /// Intersect gram candidates with the event window. Execute both exact

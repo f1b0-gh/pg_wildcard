@@ -201,17 +201,25 @@ dependencies = [
 
 [[package]]
 name = "libwildcard"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
- "idna",
+ "libwildcard-core",
  "lz4_flex",
- "regex",
- "regex-automata",
- "regex-syntax",
  "serde",
  "serde_json",
  "thiserror",
  "zstd",
+]
+
+[[package]]
+name = "libwildcard-core"
+version = "0.2.4"
+dependencies = [
+ "idna",
+ "regex",
+ "regex-automata",
+ "regex-syntax",
+ "thiserror",
 ]
 
 [[package]]
@@ -453,7 +461,7 @@ dependencies = [
 
 [[package]]
 name = "wildcard-puffin"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "libwildcard",
 ]

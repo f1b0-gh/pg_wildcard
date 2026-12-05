@@ -1,0 +1,17 @@
+[package]
+name = "libwildcard-antalya"
+version = "0.2.4"
+edition = "2024"
+rust-version = "1.99.1"
+license = "Apache-2.0"
+repository = "https://github.com/f1b0-gh/pg_wildcard"
+readme = "README.md"
+description = "Antalya and ClickHouse SQL generation for libwildcard"
+
+[dependencies]
+libwildcard-core = { path = "../libwildcard-core", version = "=0.2.4" }
+thiserror = "2"
+regex-syntax = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"

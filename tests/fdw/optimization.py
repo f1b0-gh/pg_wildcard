@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""PG18.6 + native Antalya optimization qualification, inside owned fixtures.
+"""PostgreSQL + native Antalya optimization qualification, inside owned fixtures.
 
 Run via antalya-rs/scripts/fixture.py after installing the extension in an owned
 PG container. PG_OPT_CONTAINER and PG_OPT_SOCKET identify that container/cluster.

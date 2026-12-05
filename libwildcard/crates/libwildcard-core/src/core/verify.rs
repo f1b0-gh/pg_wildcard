@@ -245,11 +245,11 @@ impl Matcher {
     /// A cache from any matcher is accepted and safely rebound when necessary.
     ///
     /// ```
-    /// use libwildcard::core::{Matcher, View};
+    /// use libwildcard_core::{Matcher, View};
     /// let matcher = Matcher::wildcard("*evil*", View::Lower)?;
     /// let mut cache = matcher.create_cache();
     /// assert!(matcher.is_match_with(&mut cache, b"EVIL.example"));
-    /// # Ok::<(), libwildcard::core::verify::MatchError>(())
+    /// # Ok::<(), libwildcard_core::verify::MatchError>(())
     /// ```
     pub fn is_match_with(&self, cache: &mut MatchCache, raw: &[u8]) -> bool {
         if !Arc::ptr_eq(&cache.owner, &self.identity) {
@@ -710,6 +710,38 @@ mod tests {
     }
 
     #[test]
+    fn short_repeated_literals_prune_only_at_the_required_minimum() {
+        for (pattern, witness, rejected) in [
+            (r"\d+-{3,5}\d+", b"8---7".as_slice(), b"8--7".as_slice()),
+            (r"\d+(?:/v){2,}\d+", b"4/v/v8", b"4/v8"),
+            (r"\d+(?:\r\n){2}\d+", b"2\r\n\r\n8", b"2\r\n8"),
+        ] {
+            let m = Matcher::regex(pattern, View::Raw, false).unwrap();
+            assert!(m.is_match(witness));
+            assert!(m.plan.eval_sorted(&value_grams(View::Raw, witness)));
+            assert!(
+                !m.plan.eval_sorted(&value_grams(View::Raw, rejected)),
+                "{}",
+                m.plan
+            );
+        }
+        let m = Matcher::regex(r"\d+(?::/){2,}\d+", View::Decoded, false).unwrap();
+        let original = b"8%3A%2F%3A%2F9";
+        assert!(m.is_match(original));
+        assert!(
+            m.plan
+                .eval_sorted(&value_grams(View::Decoded, &View::Decoded.apply(original)))
+        );
+
+        // A newly available fallback must preserve an existing interior filter.
+        let m = Matcher::regex(r"\d+/v[12]\d+-{3}\d+", View::Raw, false).unwrap();
+        assert!(!m.plan.eval_sorted(&value_grams(View::Raw, b"4/v37---7")));
+        let m = Matcher::regex(r"\d+-{2,5}\d+", View::Raw, false).unwrap();
+        assert!(m.is_match(b"8--7"));
+        assert!(m.plan.eval_sorted(&value_grams(View::Raw, b"8--7")));
+    }
+
+    #[test]
     fn finite_regex_expansion_never_misses() {
         let mut r = Rng(0x2026_1115_00ab_cdef);
         // Pair each fragment with a witness, so generated branches actually
@@ -725,6 +757,10 @@ mod tests {
             ("[ab]{2,4}", "aa"),
             ("[a-z]{6}", "zzzzzz"),
             ("a?bc", "bc"),
+            (r"\d+-{3,5}\d+", "4----7"),
+            (r"\d+(?:/v){2,}\d+", "4/v/v8"),
+            (r"\d+(?:/v){0,4}\d+", "42"),
+            (r"\d+(?:\r\n){2}\d+", "2\r\n\r\n8"),
             ("[éK]x", "éx"),
             ("[éK]x", "Kx"),
             ("(?i:k)xy", "Kxy"),

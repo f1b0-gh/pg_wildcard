@@ -66,3 +66,35 @@ fn cold_index_roundtrip_keeps_unindexed_candidates() -> Result<(), Box<dyn std::
     assert!(puffin::read_indexes(b"invalid").is_err());
     Ok(())
 }
+
+#[cfg(feature = "quickwit")]
+#[test]
+fn quickwit_only_consumers_can_plan_and_recheck() {
+    let query = libwildcard::quickwit::raw_candidate("net-*").unwrap();
+    assert_eq!(query["wildcard"]["message"]["value"], "net-*");
+    let exact = Matcher::wildcard("net-*", View::Raw).unwrap();
+    assert!(exact.is_match(b"net-41"));
+}
+
+#[cfg(feature = "quickwit")]
+#[test]
+fn facade_keeps_exact_verifier_on_an_unsupported_raw_query() {
+    use libwildcard::hot::{Backend, Candidate, plan_raw_wildcard};
+    let plan = plan_raw_wildcard(Backend::QuickwitRaw, r"net-\?").unwrap();
+    assert!(matches!(plan.candidate, Candidate::FullScan));
+    assert!(plan.matcher.is_match(b"net-?"));
+    assert!(!plan.matcher.is_match(b"net-A"));
+}
+
+#[cfg(feature = "antalya")]
+#[test]
+fn facade_selects_the_antalya_column_predicate() {
+    use libwildcard::{
+        antalya::ViewColumns,
+        hot::{Backend, Candidate, plan_raw_wildcard},
+    };
+    let columns = ViewColumns::new("message").unwrap();
+    let plan = plan_raw_wildcard(Backend::Antalya(&columns), "net-*").unwrap();
+    assert!(matches!(plan.candidate, Candidate::AntalyaSql(ref s) if s.contains("like(")));
+    assert!(plan.matcher.is_match(b"net-vpn"));
+}

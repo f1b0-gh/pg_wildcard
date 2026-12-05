@@ -4,24 +4,18 @@
 pg_wildcard searches security strings while preserving the original bytes as
 evidence. Applications can keep indicators, watchlists, cases and search
 definitions in PostgreSQL; the extension provides matching/indicator helpers,
-SQL generation, lake index tables and foreign-table access. ClickHouse/Antalya
-executes telemetry searches. An independent Rust library
-provides the shared matching, planning, SQL generation and lake indexing logic.
+SQL generation, lake index tables and foreign-table access. Consumers choose
+one hot backend for a deployment. The exact matcher and the optional cold
+source reader are shared.
 
 ```text
-PostgreSQL control plane                  Rust consumers
-  wc_* matching and indicators              libwildcard
-  wc_ch_* SQL generation                       |
-  wildcard_fdw / wc_lake_*                      |
-             |                                 |
-             +-------- ClickHouse/Antalya ------+
-                         |              |
-                  MergeTree tables   Iceberg tables
-                  native text indexes   |
-                                    Parquet files
-                                    Puffin sidecars
-                                      ^
-                                    wc-lake
+PostgreSQL 19 or Rust consumer
+  |
+  +-- libwildcard-core     canonical matching over original bytes
+  +-- Antalya profile     libwildcard-antalya -> ClickHouse / Antalya
+  +-- Quickwit profile    libwildcard-quickwit -> compact REST or optional native client
+  |
+  +-- lake profile        Parquet originals + Puffin file and row-group indexes
 ```
 
 ## Package boundary
@@ -33,7 +27,9 @@ add the following modules:
 
 | Feature | Capability |
 | --- | --- |
-| `hot` | `antalya`: SQL generation, candidate predicates and storage settings |
+| `quickwit` | Raw/gram candidates, admitted split catalog and exact native cursor |
+| `lake` | Backend-independent Parquet indexing and authenticated row-group hydration |
+| `antalya` or `hot` | `antalya`: SQL generation, candidate predicates and storage settings |
 | `puffin` | Puffin containers and candidate indexes |
 | `cold` | Parquet index construction and the `wc-lake` binary; includes `hot` and `puffin` |
 

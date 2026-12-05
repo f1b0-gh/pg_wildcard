@@ -17,6 +17,8 @@ PostgreSQL and registry-client prerequisites.
 | Performance correctness smoke and route profiling | `tests/benchmarks` | chDB for CI; isolated native engine, PostgreSQL and Elasticsearch for full measurements |
 | Operations tooling | `tests/operations` | Python 3 standard library; native checks also need an owned Antalya fixture |
 
+Run `python3 tools/check_backend_profiles.py` to verify the normal dependency trees for each facade and PostgreSQL hot-backend build.
+
 ## Standalone library
 
 ```sh
@@ -76,6 +78,15 @@ its temporary directory on success; failures retain it for inspection. Run from
 `.local/` with absolute executable/script paths to keep experiment artifacts
 there.
 
+For a local Iceberg v3 control, Apache Iceberg Java 1.12.0 wrote two records
+under spec 0, added an identity partition on `tenant`, and appended one record
+under spec 1. A separate Puffin deletion vector targeted position 0 in the
+original spec-0 file. The Java reader returned `new-keep`, `old-delete`, and
+`old-keep` in the parent and `new-keep`, `old-keep` in the child. Both Antalya
+26.6.8.20004 and 26.8.34.20001 matched those identities in all 32 queries per
+engine, covering four search patterns, both snapshots, full or partial text
+index coverage, and pruning on or off.
+
 The position-delete regression targets a file written under the current
 partition spec, with older-spec data still in the same snapshot. In a separate
 local Iceberg v2 fixture, both chDB 4.5.1 (ClickHouse 26.11.1.1) and native
@@ -85,6 +96,22 @@ evolution to `days(event_time)`. The delete file contained the expected path
 and position. PyIceberg 0.12.0 omitted the row on the same pinned snapshot.
 Hunts requiring exact live-row membership on this layout need an engine
 qualified against an independent delete-aware reader.
+
+The strict writer check creates both a spec-0 file and a spec-1 file, deletes
+one position from each, inspects the committed manifests and reads the parent
+and child snapshots on the writer. It requires the delete spec and partition
+tuple to match each target and the child scan to return IDs 1 and 3.
+The [manual workflow](../.github/workflows/iceberg-writers.yml) runs both native writers by digest. For a local run, pull the image and run the same check.
+
+```sh
+python3 libwildcard/tests/lake/position_delete_scope.py \
+  --server-image "$WRITER_IMAGE" --output .local/delete-writer.json
+```
+
+As of December 1, 2026, ClickHouse 26.11.6.4 and Antalya
+26.8.39.20001.altinityantalya both wrote the spec-0 file's delete under
+spec 1. Their pinned child scans returned IDs 1, 2 and 3. Both failed the
+strict check. Continue to restrict mixed-spec rewrites using these writers.
 
 chDB validates the embedded engine version installed in the environment. For a
 specific Antalya build, also run the native fixture. The standalone helper
@@ -137,25 +164,24 @@ See [transport checks](../tests/transport/README.md) and
 
 ## PostgreSQL
 
-The qualification targets are PostgreSQL **18.6** and **19.0**, with pgrx
-**0.19.4**. The default feature remains `pg18`. Initialize pgrx against that installation as described in
+The default qualification target is PostgreSQL **19.0** with pgrx **0.19.4**.
+Initialize pgrx against that installation as described in
 [build setup](build.md), then run as a non-root user:
 
 ```sh
-cargo pgrx test pg18 -p pg_wildcard --no-default-features --features pg18 --cargo=--locked
-cargo pgrx install -p pg_wildcard --no-default-features --features pg18 --pg-config "$PGRX_PG_CONFIG_PATH" --cargo=--locked
+cargo pgrx test pg19 -p pg_wildcard --cargo=--locked
+cargo pgrx install -p pg_wildcard --pg-config "$PGRX_PG_CONFIG_PATH" --cargo=--locked
 cargo build --locked --manifest-path libwildcard/Cargo.toml --features cold --bin wc-lake
 PATH="$PGBIN:$PATH" python3 tests/fdw/run.py libwildcard/target/debug/wc-lake
 ```
 
-To qualify PostgreSQL 19.0, use its `pg_config`/`PGBIN` and substitute `pg19`
-for `pg18` in the commands above. Always pass `--no-default-features` when
-selecting `pg19`; pgrx requires exactly one PostgreSQL major feature.
+To qualify PostgreSQL 18.6, use its `pg_config` and `PGBIN`, select `pg18`
+in the test command, and add `--no-default-features --features pg18,antalya` to both pgrx commands.
 
 The chDB HTTP shim returns real Arrow values but simulates query-log completion.
 Native authentication and terminal completion need the separate
 [Antalya FDW fixture](../tests/fdw/README.md). Tests for other PostgreSQL majors
-are explicit compatibility checks and do not qualify 18.6.
+run separately for each major.
 
 ## Operations, publication and CI
 
@@ -234,3 +260,13 @@ explicit migration is qualified. A coordinated version update must also update
 the policy checker and all affected lockfiles; grouping alone is not evidence
 of compatibility. All consumer manifests resolve the published Antalya client
 from crates.io. The standalone library is independently resolvable.
+
+
+## Hot backend and dependency qualification
+
+`python3 tools/check_backend_profiles.py` checks the resolved normal Cargo
+graphs for default, per-backend, combined, codec and independent lake profiles,
+the optional native client and the three PG19 transports. CI also compiles
+the profiles independently. Run the [live native test](../crates/wildcard-quickwit-client/README.md#verification)
+against a disposable Quickwit 0.9.1 searcher. The [PG19 FDW tests](fdw.md)
+exercise SQL cursors, sealing, permissions and late failures. [Measured engine comparisons](../README.md#measured-performance)

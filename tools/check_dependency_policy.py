@@ -75,6 +75,7 @@ def main():
     manifests = [ROOT / "Cargo.toml", ROOT / "libwildcard/Cargo.toml",
                  ROOT / "pg_wildcard/Cargo.toml", ROOT / "tests/transport/Cargo.toml",
                  ROOT / "tests/fdw/harness/Cargo.toml", ROOT / "fuzz/Cargo.toml",
+                 *sorted(ROOT.glob("libwildcard/crates/*/Cargo.toml")),
                  *sorted(ROOT.glob("crates/*/Cargo.toml"))]
     locks = [(ROOT / "Cargo.lock", True, True),
              (ROOT / "libwildcard/Cargo.lock", True, False),

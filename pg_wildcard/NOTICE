@@ -3,7 +3,11 @@ Copyright 2026 The pg_wildcard Authors
 
 This product is licensed under the Apache License, Version 2.0.
 
-The PostgreSQL adapter uses the separately licensed Apache-2.0 antalya-rs client.
+The Antalya profile uses the separately licensed Apache-2.0 antalya-rs client.
+The Quickwit profile uses the MIT OR Apache-2.0 reqwest HTTP client.
+
+The optional Quickwit native profile uses the MIT-licensed Tonic gRPC client,
+the MIT OR Apache-2.0 sha2 implementation, and MIT OR Apache-2.0 base64.
 
 Development-only libfuzzer-sys is licensed (MIT OR Apache-2.0) AND NCSA.
 Third-party dependencies retain their own licenses and notices.

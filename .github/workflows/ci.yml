@@ -36,7 +36,13 @@ jobs:
           - name: default
             flags: ''
           - name: all features
-            flags: --all-features
+            flags: --workspace --all-features
+          - name: Antalya only
+            flags: --no-default-features --features antalya
+          - name: Quickwit with independent Parquet hydration
+            flags: --no-default-features --features quickwit,lake
+          - name: Quickwit only
+            flags: --no-default-features --features quickwit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,6 +77,7 @@ jobs:
       - name: Publication, dependency policy and operations checks
         run: |
           python3 tools/check_publication.py
+          python3 tools/check_backend_profiles.py
           python3 tools/check_dependency_policy.py
           cargo metadata --locked --manifest-path fuzz/Cargo.toml --format-version 1 > /dev/null
           python3 -m unittest discover -s tests/ci -v
@@ -93,11 +100,15 @@ jobs:
         run: |
           rustc --edition=2024 --test pg_wildcard/src/matcher_cache.rs -o "$RUNNER_TEMP/matcher-cache-tests"
           "$RUNNER_TEMP/matcher-cache-tests"
-      - run: cargo clippy --locked --manifest-path libwildcard/Cargo.toml --all-features --all-targets -- -D warnings
+      - run: cargo clippy --locked --manifest-path libwildcard/Cargo.toml --workspace --all-features --all-targets -- -D warnings
+      - name: Check the optional native Quickwit transport
+        run: |
+          cargo test --locked -p wildcard-quickwit-client
+          cargo clippy --locked -p wildcard-quickwit-client --all-targets -- -D warnings
       - name: Verify the self-contained crate package
         run: |
           test ! -e ../antalya-rs
-          cargo package --locked --manifest-path libwildcard/Cargo.toml --all-features
+          cargo package --locked --manifest-path libwildcard/Cargo.toml --workspace --all-features
       - uses: EmbarkStudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd # v2, cargo-deny 0.21.0
         with:
           command: check licenses

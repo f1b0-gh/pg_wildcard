@@ -154,7 +154,10 @@ unsafe fn our_fdw_var(
         let handler = (*wrapper).fdwhandler;
         handler != pg_sys::InvalidOid
             && pg_sys::getExtensionOfObject(pg_sys::ProcedureRelationId, handler) == extension
-            && CStr::from_ptr(pg_sys::get_func_name(handler)).to_bytes() == b"wildcard_fdw_handler"
+            && matches!(
+                CStr::from_ptr(pg_sys::get_func_name(handler)).to_bytes(),
+                b"wildcard_fdw_handler" | b"quickwit_fdw_handler"
+            )
     }
 }
 

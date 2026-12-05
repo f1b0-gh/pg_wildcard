@@ -4,6 +4,7 @@
 //! Lake indexing: read one string column from Parquet data files, build a
 //! `wildcard-ngram-v1` index, and turn patterns into pruned lake queries.
 
+pub mod hydrate;
 pub mod identity;
 mod input;
 pub mod rowgroup;
@@ -191,6 +192,7 @@ pub fn export_pg(
 /// Counts omit values that exceeded indexing limits and do not authorize pruning.
 /// Metadata binds the complete path inventory, column, snapshot and view set.
 /// `source_properties` may carry the source Puffin blob's indexing limits.
+#[cfg(feature = "antalya")]
 pub fn export_gram_frequencies(
     index: &NgramIndex,
     column: &str,
@@ -231,6 +233,7 @@ pub fn export_gram_frequencies(
 /// Keys bind the complete path set, never the mutable Postgres index name.
 /// Execute `known-schema.sql`, then pipe `known.csv` to clickhouse-client with
 /// `--query="$(cat known-insert.sql)"`. Partial loads only widen scans.
+#[cfg(feature = "antalya")]
 pub fn export_known_inventory(
     index: &NgramIndex,
     table: &str,
@@ -273,6 +276,7 @@ mod tests {
 
     use super::*;
 
+    #[cfg(feature = "antalya")]
     #[test]
     fn frequency_export_counts_files_and_binds_inventory() {
         use crate::core::grams;

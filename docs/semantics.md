@@ -150,6 +150,12 @@ classes. For example, `\d+/v[12]/\d+` requires either `/v1` or `/v2` in the
 selected view. This excludes `42/v3/17`. `/v2/17` passes the gram test and fails
 the exact regex because it lacks the leading digits.
 
+The planner also uses trigrams that cross consecutive copies of a required
+one- or two-byte literal. For example, `\d+-{3,5}\d+` requires `---` and
+`\d+(?:/v){2,}\d+` requires both `/v/` and `v/v`. The lower bound of
+`-{2,5}` permits `--` and supplies no three-byte requirement. This step
+examines at most four literal bytes regardless of the repetition count.
+
 For an event-time hunt, keep the half-open time predicate and the exact regex
 on each source. On MergeTree, compare the marks selected by the native time
 and scope filters with the marks left after adding the candidate predicate.
@@ -161,8 +167,9 @@ The interior pass visits up to 256 nodes and frame exits. It expands at most one
 run after checking its upper bounds of 32 alternatives, 256 literal bytes and
 128 trigram occurrences in total. A class may contribute at most 16 alternatives.
 Optional parts and alternations interrupt a run. A required repetition can
-contribute a run from within its body. When the pass finds no complete run within
-the limits, the plan stays at `ALL`.
+contribute a run from within its body. The first existing complete run takes
+precedence. If none fits the limits, the pass uses a short repeated literal
+that it already visited, or falls back to `ALL`.
 
 Every exact match must satisfy its candidate plan. A candidate is not a match:
 always retain the original exact predicate, including when using native

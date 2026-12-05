@@ -25,6 +25,10 @@ as_of = datetime(2028, 3, 1, 12, tzinfo=timezone.utc)
 tier, start = archive_bucket(event, as_of)  # "hour", 2028-02-29 23:00 UTC
 ```
 
+For a table partitioned by `days(event_time)`, pass `partition="day"` to
+`archive_bucket`. Older buckets then start at UTC midnight on the event date.
+The default `partition="month"` permits weekly and monthly files.
+
 The writer groups by both returned values, applies its target file size, and
 commits replacements to Iceberg. A hunt keeps its original half-open time
 filter and exact RE2 check across all file layouts.
@@ -56,8 +60,8 @@ check proves availability of a setting, not successful terminal proof delivery.
 Re-run the client qualification for the actual transport before deployment.
 
 For consumers installing PostgreSQL, separately build/install the extension
-with `cargo pgrx install -p pg_wildcard --pg-config <pg18-pg_config>` and test
-with `cargo pgrx test pg18 -p pg_wildcard`. The qualification target is 18.6.
+with `cargo pgrx install -p pg_wildcard --pg-config <pg19-pg_config>` and test
+with `cargo pgrx test pg19 -p pg_wildcard`. The default target is PostgreSQL 19.0.
 Use your deployment's protected libpq service configuration and inspect
 `SHOW server_version` and `SELECT extname, extversion FROM pg_extension`.
 Do not automatically run `ALTER EXTENSION UPDATE`: package availability and
@@ -185,3 +189,31 @@ and exchange syntax are described in the official
 and [EXCHANGE](https://clickhouse.com/docs/sql-reference/statements/exchange)
 documentation; the pinned native tests determine which behavior is qualified
 here.
+
+## Calibrating the Quickwit candidate cutoff
+
+Use paired timings from one deployment, source placement and concurrency profile. For each training pattern, measure both routes through complete verified delivery on the same visible originals. Keep a second snapshot and new patterns for later evaluation. The candidate upper bound includes all possible indexed candidates, uncovered rows and overflow rows. Row counts and elapsed nanoseconds are integers.
+
+Save the training observations in `training.json`. Each inner pair contains the installed Quickwit route's completion time followed by the exact source route's completion time. These example observations illustrate the input format.
+
+```json
+{
+  "role": "training",
+  "deployment": "hot-search/resident",
+  "snapshot": "iceberg-42",
+  "patterns": [
+    {"pattern":"vpn-*",     "candidate_upper":10, "visible":100, "paired_ns":[[1000,7000],[1200,7100]]},
+    {"pattern":"*timeout*", "candidate_upper":10, "visible":100, "paired_ns":[[1100,6900],[1200,7000]]},
+    {"pattern":"*get*",     "candidate_upper":90, "visible":100, "paired_ns":[[11000,2000],[11200,1900]]},
+    {"pattern":"*img*",     "candidate_upper":90, "visible":100, "paired_ns":[[10900,2100],[11000,2000]]}
+  ]
+}
+```
+
+```sh
+python3 tools/calibrate_quickwit_cutoff.py training.json > cutoff.json
+```
+
+The example emits `"candidate_cutoff_bp": 5000`. Set `SearchPolicy.cutoff` to `Some(CandidateCutoff::basis_points(5000)?)` when deploying this result. A JSON `null` selects `None`, the existing hot-route default. The fit minimizes the sum of per-pattern median completion times. It groups densities that cannot be separated by one basis point and prefers the higher cutoff on a cost tie. Leave-one-pattern-out evaluation must improve on always using the configured hot backend before the tool emits a cutoff. One pattern or one distinguishable density supplies insufficient information and yields the default.
+
+The command reads up to 4 MiB, 256 distinct training patterns and 1,024 pairs per pattern. Its output includes the input digest, training snapshot and deployment. Freeze the result before evaluating new patterns. Apply the same inclusive integer comparison as the planner, `candidate_upper × 10000 <= candidate_cutoff_bp × visible`, and compare both routes on held-out data before changing the deployment setting. [Calibrator](../tools/calibrate_quickwit_cutoff.py)
