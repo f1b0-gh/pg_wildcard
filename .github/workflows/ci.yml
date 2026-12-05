@@ -109,7 +109,7 @@ jobs:
         run: |
           test ! -e ../antalya-rs
           cargo package --locked --manifest-path libwildcard/Cargo.toml --workspace --all-features
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2, cargo-deny 0.21.0
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2, cargo-deny 0.22.2
         with:
           command: check licenses
           manifest-path: pg_wildcard/libwildcard/Cargo.toml
@@ -196,19 +196,19 @@ jobs:
           cargo fmt --manifest-path tests/fdw/harness/Cargo.toml -- --check
           cargo test --locked --manifest-path tests/fdw/harness/Cargo.toml
           cargo clippy --locked --manifest-path tests/fdw/harness/Cargo.toml --all-targets -- -D warnings
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2, cargo-deny 0.21.0
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2, cargo-deny 0.22.2
         with:
           command: check licenses
           manifest-path: pg_wildcard/Cargo.toml
           arguments: --all-features --locked --config pg_wildcard/deny.toml
           rust-version: '1.99.1'
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2, cargo-deny 0.21.0
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2, cargo-deny 0.22.2
         with:
           command: check licenses
           manifest-path: pg_wildcard/tests/transport/Cargo.toml
           arguments: --all-features --locked --config pg_wildcard/deny.toml
           rust-version: '1.99.1'
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2, cargo-deny 0.21.0
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2, cargo-deny 0.22.2
         with:
           command: check licenses
           manifest-path: pg_wildcard/tests/fdw/harness/Cargo.toml
