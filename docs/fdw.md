@@ -303,7 +303,7 @@ The `quickwit_fdw` table exposes `occurrence_id bigint, message text`. The defau
 includes the version-pinned LeafSearch transport and REST. Build with
 `--no-default-features --features pg19,quickwit` for REST alone.
 Add `antalya` when one installed library must support both wrappers.
-`wc_backend_enabled('quickwit-native')` identifies the optional gRPC profile.
+`wc_backend_enabled('quickwit-native')` identifies a build with native gRPC support.
 PostgreSQL applies the original `wc_match(message, pattern, 'raw')` qual.
 Unindexed, oversized, changed and unaudited rows come from the authoritative
 `wildcard_qw.original` relation under the statement snapshot.

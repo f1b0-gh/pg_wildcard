@@ -147,7 +147,12 @@ as a non-root user. In the intended database, enable the extension explicitly:
 CREATE EXTENSION pg_wildcard;
 ```
 
-To upgrade 0.2.0–0.2.3 installations, install the 0.2.4 library and SQL files built with `--features antalya` (both backends) or `--no-default-features --features pg19,antalya` (Antalya only), reconnect, then run `ALTER EXTENSION pg_wildcard UPDATE TO '0.2.4'`. Query `wc_backend_enabled('quickwit')` to see which library the backend loaded.
+When replacing an installed library that serves Antalya foreign tables or SQL
+functions, retain `antalya` in the build. Use `--features antalya` to enable both
+backends or `--no-default-features --features pg19,antalya` for Antalya alone.
+For a 0.2.0–0.2.3 installation, install the 0.2.4 library and SQL files, reconnect,
+then run `ALTER EXTENSION pg_wildcard UPDATE TO '0.2.4'`. Query
+`wc_backend_enabled('quickwit-native')` to check the loaded binary.
 
 The extension also declares PostgreSQL 14–17 features for compatibility checks.
 PostgreSQL 19 has paired Quickwit and Antalya SQL cursor timings. The earlier
