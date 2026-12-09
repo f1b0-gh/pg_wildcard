@@ -1,40 +1,36 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # pg_wildcard
 
-Search telemetry with byte-oriented wildcard and regex matching in Rust or
-PostgreSQL 19. Antalya executes ClickHouse SQL. Quickwit returns candidate IDs
-for exact verification against original values. Puffin indexes can skip
-Iceberg files and Parquet row groups. [Search semantics](docs/semantics.md)
+Search security telemetry with byte-oriented wildcard and regex matching. Release
+0.2.3 includes a standalone Rust matcher and a PostgreSQL extension with an Antalya
+FDW. [Published packages, source tag and checksums](docs/releases.md)
 
 ## Quick start
 
-The standalone Rust library uses the Quickwit planner by default.
-Use `default-features = false` for the matcher alone, or add `features = ["antalya"]`
-to that configuration for Antalya. Either backend can add `lake` for Parquet.
+Add the matcher to a Rust project.
 
 ```toml
 [dependencies]
-libwildcard = { path = "libwildcard" }
+libwildcard = "=0.2.3"
 ```
 
 ```rust
-use libwildcard::hot::{Backend, plan_raw_wildcard};
+use libwildcard::core::{Matcher, View};
 
-let plan = plan_raw_wildcard(Backend::QuickwitRaw, "*timeout*")?;
-assert!(plan.matcher.is_match(b"upstream timeout"));
+let matcher = Matcher::wildcard("*/admin", View::Raw)?;
+assert!(matcher.is_match(b"/account/admin"));
 ```
 
-The pg_wildcard extension for PostgreSQL 19 defaults to native Quickwit. The
-Nickel profile configures its gRPC endpoint, audited index mapping and S3 storage, including RustFS. For
-Antalya, build with `--no-default-features --features pg19,antalya`. [Build and install](docs/build.md) ·
-[Library integration](libwildcard/INTEGRATION.md) · [Nickel profile](config/hot-search.ncl)
-
-Huntr defaults to Antalya for hot wildcard searches and pinned Iceberg
-history. Quickwit is an opt-in hot candidate index. Antalya serves verified
-originals to Lookout.
-[Which engine handles each step in Huntr](https://github.com/f1b0-gh/huntr#which-engine-handles-each-step)
+The 0.2.3 library enables only the matcher by default. Select `hot` for Antalya
+SQL, `puffin` for indexes or `cold` for Parquet and the `wc-lake` CLI. The extension
+defaults to PostgreSQL 18. Build with the matching PostgreSQL headers and cargo-pgrx.
+[Extension installation](https://github.com/f1b0-gh/pg_wildcard/blob/v0.2.3/pg_wildcard/README.md) ·
+[0.2.3 SQL API](https://github.com/f1b0-gh/pg_wildcard/blob/v0.2.3/docs/sql-api.md) ·
+[0.2.3 library integration](https://github.com/f1b0-gh/pg_wildcard/blob/v0.2.3/libwildcard/INTEGRATION.md)
 
 ## Measured performance
+
+The development checkout adds Quickwit and changes the default PostgreSQL target to 19. These trials measure the source configurations listed in the benchmark protocol.
 
 Median milliseconds to the **first eight verified matches / all matches**. The first
 three rows use the same 98,304 NASA logs and compact indexes. The last two are
@@ -54,9 +50,9 @@ separate trials. A dash means the engine was outside that comparison.
 [PostgreSQL cursor and storage costs](docs/performance.md#postgresql-19) ·
 [Benchmark protocol](tests/benchmarks/README.md#matched-hot-log-protocol)
 
-## Documentation
+## Documentation for the 0.2.4 source checkout
 
-[Library](libwildcard/README.md) · [SQL API](docs/sql-api.md) · [FDW](docs/fdw.md) ·
+[Build and backend selection](docs/build.md) · [SQL API](docs/sql-api.md) · [FDW](docs/fdw.md) ·
 [Iceberg](docs/lake.md) · [Operations](docs/operations.md) · [Testing](docs/testing.md)
 
 Apache-2.0 · [License](LICENSE) · [Notices](NOTICE).

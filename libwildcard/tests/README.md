@@ -8,7 +8,7 @@ independent of PostgreSQL and the companion transport client.
 cargo test --locked
 cargo test --locked --all-features
 cargo clippy --locked --all-features --all-targets -- -D warnings
-cargo package --locked --all-features
+cargo package --registry crates-io --locked --all-features
 ```
 
 Unit and soundness property tests live beside the implementation in `src/`.

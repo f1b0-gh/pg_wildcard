@@ -60,7 +60,7 @@ jobs:
             sudo apt-get install -y postgresql-${{ matrix.pg }} postgresql-server-dev-${{ matrix.pg }}
           fi
           sudo chmod a+rwx "$(/usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config --pkglibdir)" "$(/usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config --sharedir)/extension"
-      - run: cargo install cargo-pgrx --version 0.19.4 --locked
+      - run: cargo install --registry crates-io cargo-pgrx --version 0.19.4 --locked
       - run: cargo pgrx init --pg${{ matrix.pg }} /usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config
       - name: Check the default extension build on PostgreSQL 19
         if: matrix.pg == 19

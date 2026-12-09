@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Build and installation
 
+This guide builds the 0.2.4 repository checkout. For the installable 0.2.3 release, use the [tagged build instructions](https://github.com/f1b0-gh/pg_wildcard/blob/v0.2.3/docs/build.md) and [registry checksums](releases.md).
+
 ## Requirements
 
 | Component | Requirement |
@@ -23,7 +25,7 @@ From the repository root:
 cargo test --locked --manifest-path libwildcard/Cargo.toml
 cargo test --locked --manifest-path libwildcard/Cargo.toml --workspace --all-features
 cargo build --locked --manifest-path libwildcard/Cargo.toml --no-default-features --features cold --bin wc-lake
-cargo package --locked --manifest-path libwildcard/Cargo.toml --workspace --all-features
+cargo package --registry crates-io --locked --manifest-path libwildcard/Cargo.toml --workspace --all-features
 ```
 
 The standalone workspace builds the facade, shared core and two optional
@@ -120,7 +122,7 @@ client, and qualify its API and Arrow compatibility with the transport tests.
 Install the pinned pgrx CLI, then select your PostgreSQL 19.0 installation:
 
 ```sh
-cargo install cargo-pgrx --version 0.19.4 --locked
+cargo install --registry crates-io cargo-pgrx --version 0.19.4 --locked
 export PGRX_PG_CONFIG_PATH=/path/to/postgresql-19.0/bin/pg_config
 "$PGRX_PG_CONFIG_PATH" --version
 export PGBIN="$("$PGRX_PG_CONFIG_PATH" --bindir)"
@@ -190,3 +192,5 @@ Project source is Apache-2.0. Keep the applicable LICENSE and NOTICE files with
 source and binary distributions. The development-only fuzz runtime has an NCSA
 exception. Review dependency changes with the relevant
 `cargo deny` configuration; exceptions are not general additions to the allow-list.
+
+[Maintainer registry and publication procedure](releasing.md)

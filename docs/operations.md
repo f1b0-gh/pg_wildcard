@@ -41,7 +41,7 @@ profile emitter from the independent library workspace:
 ```sh
 cargo build --locked --manifest-path libwildcard/Cargo.toml --features hot --example print_ddl
 cargo test --locked --manifest-path libwildcard/Cargo.toml
-cargo package --locked --manifest-path libwildcard/Cargo.toml --all-features
+cargo package --registry crates-io --locked --manifest-path libwildcard/Cargo.toml --all-features
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/operations -v
 ```
 

@@ -19,3 +19,7 @@ selected Rust references, and `skills/clickhouse-sql/SKILL.md` for ClickHouse.
 Read these in the shared repository or an installed copy; project contracts,
 dependency constraints and validation commands take precedence over examples.
 Keep maintained instructions and documentation in English.
+
+## Review user documentation
+
+Check user-facing examples, defaults and prerequisites against the archive for the named release. Verify its registry checksum and source tag or packaged commit. Identify checkout-only features and the revision used for benchmarks. Follow documentation links from the packaged README as well as from the repository. Keep contributor work plans outside user guides, websites and distributed packages. Retain dated measurements, limitations and reproducible contracts with their evidence.

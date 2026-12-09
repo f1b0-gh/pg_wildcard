@@ -1,5 +1,7 @@
 # wildcard-quickwit-client
 
+This component belongs to the 0.2.4 development workspace. Build it from this checkout. The [published 0.2.3 packages](https://github.com/f1b0-gh/pg_wildcard/tree/v0.2.3) contain the matcher and PostgreSQL extension.
+
 This optional async client runs a libwildcard search against a pinned Quickwit
 0.9.1 searcher over gRPC. Depend on this package in the network-facing consumer.
 The core matcher, both backend planners and the PostgreSQL extension build
