@@ -1,5 +1,7 @@
 # libwildcard-quickwit
 
+This component belongs to the 0.2.4 development workspace. Build it from this checkout. The [published 0.2.3 packages](https://github.com/f1b0-gh/pg_wildcard/tree/v0.2.3) contain the matcher and PostgreSQL extension.
+
 The `quickwit` feature on the `libwildcard` facade supplies a candidate backend for raw, case-sensitive wildcard searches. This crate generates byte-preserving publication keys, selects immutable Quickwit splits and builds REST and Quickwit 0.9.1 native leaf predicates. The caller supplies storage, transport and original-value verification.
 
 ## Publishing an auditable index
@@ -39,8 +41,6 @@ let plan = catalog.select(b"vpn-*", &BTreeMap::new(), SplitOptions::default())?;
 assert_eq!(plan.splits[0].id, "split-a");
 assert_eq!(plan.leaf_query["type"], "term");
 assert!(catalog.select(b"*timeout*", &BTreeMap::new(), SplitOptions::default())?.splits.is_empty());
-
-This component belongs to the 0.2.4 development workspace. Build it from this checkout. The [published 0.2.3 packages](https://github.com/f1b0-gh/pg_wildcard/tree/v0.2.3) contain the matcher and PostgreSQL extension.
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
