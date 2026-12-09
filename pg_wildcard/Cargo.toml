@@ -1,4 +1,5 @@
 [package]
+publish = ["kellnr", "crates-io"]
 name = "pg_wildcard"
 description = "Security string search control plane: patterns, indicators, ClickHouse SQL generation and lake pruning, inside Postgres."
 version.workspace = true

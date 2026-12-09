@@ -23,7 +23,7 @@ From the repository root:
 cargo test --locked --manifest-path libwildcard/Cargo.toml
 cargo test --locked --manifest-path libwildcard/Cargo.toml --workspace --all-features
 cargo build --locked --manifest-path libwildcard/Cargo.toml --no-default-features --features cold --bin wc-lake
-cargo package --locked --manifest-path libwildcard/Cargo.toml --workspace --all-features
+cargo package --registry crates-io --locked --manifest-path libwildcard/Cargo.toml --workspace --all-features
 ```
 
 The standalone workspace builds the facade, shared core and two optional
@@ -120,7 +120,7 @@ client, and qualify its API and Arrow compatibility with the transport tests.
 Install the pinned pgrx CLI, then select your PostgreSQL 19.0 installation:
 
 ```sh
-cargo install cargo-pgrx --version 0.19.4 --locked
+cargo install --registry crates-io cargo-pgrx --version 0.19.4 --locked
 export PGRX_PG_CONFIG_PATH=/path/to/postgresql-19.0/bin/pg_config
 "$PGRX_PG_CONFIG_PATH" --version
 export PGBIN="$("$PGRX_PG_CONFIG_PATH" --bindir)"
@@ -190,3 +190,17 @@ Project source is Apache-2.0. Keep the applicable LICENSE and NOTICE files with
 source and binary distributions. The development-only fuzz runtime has an NCSA
 exception. Review dependency changes with the relevant
 `cargo deny` configuration; exceptions are not general additions to the allow-list.
+
+## Cargo registry selection
+
+Cargo defaults to the `kellnr` alias for registry commands in this checkout.
+Set `CARGO_REGISTRIES_KELLNR_INDEX` to your environment's Cargo index URL
+(for a sparse index, include the `sparse+` prefix and the trailing slash).
+The index can also be set in the operator's Cargo configuration under
+`[registries.kellnr]`. Supply the token for that registry through the
+runner's credentials. Public dependencies continue to resolve from crates.io.
+
+Use `--registry crates-io` for public package checks and installs.
+After a release is verified on Kellnr, maintainers can separately publish
+the selected package and version from the same commit using
+`cargo publish -p PACKAGE --registry crates-io`.

@@ -103,7 +103,7 @@ cargo test --locked
 cargo test --locked --workspace --all-features
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
-cargo package --locked --workspace --all-features
+cargo package --registry crates-io --locked --workspace --all-features
 cargo build --locked --no-default-features --features cold --bin wc-lake
 ```
 

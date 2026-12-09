@@ -1,4 +1,5 @@
 [package]
+publish = ["kellnr", "crates-io"]
 name = "libwildcard-core"
 version = "0.2.4"
 edition = "2024"

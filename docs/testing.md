@@ -26,7 +26,7 @@ cargo fmt --manifest-path libwildcard/Cargo.toml --all -- --check
 cargo test --locked --manifest-path libwildcard/Cargo.toml
 cargo test --locked --manifest-path libwildcard/Cargo.toml --all-features
 cargo clippy --locked --manifest-path libwildcard/Cargo.toml --all-features --all-targets -- -D warnings
-cargo package --locked --manifest-path libwildcard/Cargo.toml --all-features
+cargo package --registry crates-io --locked --manifest-path libwildcard/Cargo.toml --all-features
 cargo deny --manifest-path libwildcard/Cargo.toml --all-features --config libwildcard/deny.toml check licenses
 ```
 

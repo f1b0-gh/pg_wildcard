@@ -1,4 +1,5 @@
 [package]
+publish = ["kellnr", "crates-io"]
 name = "wildcard-quickwit-client"
 readme = "README.md"
 description = "Quickwit 0.9.1 native transport for libwildcard hot searches"
