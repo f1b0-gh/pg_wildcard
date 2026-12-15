@@ -56,3 +56,5 @@ separate trials. A dash means the engine was outside that comparison.
 [Iceberg](docs/lake.md) · [Operations](docs/operations.md) · [Testing](docs/testing.md)
 
 Apache-2.0 · [License](LICENSE) · [Notices](NOTICE).
+
+[Rust crate reference](docs/rust-crates.md)
