@@ -11,6 +11,22 @@ cargo test --locked --manifest-path tests/fdw/harness/Cargo.toml
 cargo clippy --locked --manifest-path tests/fdw/harness/Cargo.toml --all-targets -- -D warnings
 ```
 
+The normal suite exercises worker return, cancellation, runtime shutdown,
+unwinding panics and admission after overdue cleanup. To check a process abort
+on Linux, run this separate test in an isolated disposable environment with
+`/proc/sys/kernel/core_pattern` set to the plain filename `core`. The test
+refuses other configurations. Leave host settings unchanged.
+
+```sh
+cargo test --locked --manifest-path tests/fdw/harness/Cargo.toml --lib -- \
+  --ignored --exact transport::worker::tests::worker_process_abort --test-threads=1
+```
+
+This re-executes only the named test with core dumps disabled. It requires a
+worker holding a producer permit to flush its marker before the child dies
+from SIGABRT. The parent checks the signal and reaps the child. No PostgreSQL
+backend or remote query participates in this test.
+
 For PostgreSQL 19.0 native planner and completion checks, install the extension in
 an owned PostgreSQL container, prepare a sibling `antalya-rs` source checkout
 for its fixture script, set PG_OPT_CONTAINER and PG_OPT_SOCKET, then run:
