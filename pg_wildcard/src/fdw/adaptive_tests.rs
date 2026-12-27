@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Adaptive execution lifecycle tests with bounded, explicitly simulated proof.
+//! Adaptive scan lifecycle tests use a loopback peer with fixed query log replies.
 use super::*;
 use arrow_array::{RecordBatch, StringArray};
 use arrow_ipc::writer::StreamWriter;
@@ -18,6 +18,7 @@ const FAILURE: &[u8] = br#"{"data":[{"starts":"1","finishes":"0","errors":"1","c
 
 #[derive(Clone, Copy)]
 enum Behavior {
+    CheckLimit(&'static str),
     Select,
     Unknown,
     Unauthorized,
@@ -32,6 +33,7 @@ struct Requests {
     data: AtomicUsize,
     candidates: AtomicUsize,
     observations: AtomicUsize,
+    cancels: AtomicUsize,
 }
 
 struct Fixture {
@@ -55,6 +57,7 @@ impl Fixture {
             let baseline = plan_arrow(128);
             let candidate = plan_arrow(16);
             let unknown = string_arrow(r#"[{"Plan":{"Node Type":"ReadFromMemory"}}]"#);
+            let mut active: Option<(String, String)> = None;
             while !stopping.load(Ordering::SeqCst) {
                 assert!(Instant::now() < deadline, "fixture lifetime exceeded");
                 let mut socket = match listener.accept() {
@@ -71,10 +74,36 @@ impl Fixture {
                 socket
                     .set_write_timeout(Some(Duration::from_secs(2)))
                     .unwrap();
-                let sql = request_body(&mut socket);
+                let (target, sql) = request(&mut socket);
                 let (status, content_type, body) = if sql.starts_with("SYSTEM FLUSH LOGS") {
                     (200, "text/plain", &b""[..])
+                } else if sql.starts_with("KILL QUERY ") {
+                    // A failed probe or timed-out read can still have an
+                    // unknown server outcome. Reject only its own cleanup.
+                    assert!(matches!(
+                        behavior,
+                        Behavior::Unauthorized | Behavior::Delayed(_)
+                    ));
+                    assert!(
+                        sql.lines().next()
+                            == Some(
+                                "KILL QUERY WHERE query_id={id:String} AND Settings['log_comment']={nonce:String} AND user=currentUser() SYNC"
+                            )
+                    );
+                    let (id, nonce) = active.take().expect("no active request");
+                    assert!(parameter(&target, "param_id") == id);
+                    assert!(parameter(&target, "param_nonce") == nonce);
+                    seen.cancels.fetch_add(1, Ordering::SeqCst);
+                    (403, "text/plain", &b"refused"[..])
                 } else if sql.contains("system.query_log") {
+                    // A lookup after HTTP 401 cannot confirm an unread
+                    // stream. Keep its identity for the cleanup attempt.
+                    let (id, nonce) = active.as_ref().expect("unmatched log lookup");
+                    assert!(parameter(&target, "param_id") == id.as_str());
+                    assert!(parameter(&target, "param_nonce") == nonce.as_str());
+                    if !matches!(behavior, Behavior::Unauthorized) {
+                        active = None;
+                    }
                     seen.observations.fetch_add(1, Ordering::SeqCst);
                     let body = if matches!(behavior, Behavior::LateFailure) {
                         FAILURE
@@ -83,6 +112,23 @@ impl Fixture {
                     };
                     (200, "application/json", body)
                 } else {
+                    if let Behavior::CheckLimit(seconds) = behavior {
+                        assert_eq!(parameter(&target, "max_execution_time"), seconds);
+                        assert_eq!(
+                            parameter(&target, "timeout_before_checking_execution_speed"),
+                            "0"
+                        );
+                        assert_eq!(parameter(&target, "timeout_overflow_mode"), "throw");
+                        assert_eq!(
+                            parameter(&target, "cancel_http_readonly_queries_on_client_close"),
+                            "1"
+                        );
+                    }
+                    let id = parameter(&target, "query_id");
+                    let nonce = parameter(&target, "log_comment");
+                    assert!(uuid::Uuid::parse_str(id.strip_prefix("wildcard-").unwrap()).is_ok());
+                    assert!(uuid::Uuid::parse_str(nonce).is_ok());
+                    active = Some((id.to_owned(), nonce.to_owned()));
                     let probe = sql.starts_with("EXPLAIN ");
                     if probe {
                         seen.probes.fetch_add(1, Ordering::SeqCst);
@@ -168,7 +214,20 @@ impl Drop for Fixture {
     }
 }
 
-fn request_body(socket: &mut TcpStream) -> String {
+fn parameter<'a>(target: &'a str, name: &str) -> &'a str {
+    let mut values = target
+        .split_once('?')
+        .unwrap()
+        .1
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .filter_map(|(key, value)| (key == name).then_some(value));
+    let value = values.next().unwrap();
+    assert!(values.next().is_none());
+    value
+}
+
+fn request(socket: &mut TcpStream) -> (String, String) {
     let mut request = Vec::new();
     loop {
         let mut buffer = [0; 4096];
@@ -199,9 +258,20 @@ fn request_body(socket: &mut TcpStream) -> String {
                 .expect("fixture request has no length");
             assert!(length <= 64 * 1024, "fixture body exceeded limit");
             if request.len() >= end + 4 + length {
-                return std::str::from_utf8(&request[end + 4..end + 4 + length])
+                let target = std::str::from_utf8(&request[..end])
                     .unwrap()
-                    .to_owned();
+                    .split_ascii_whitespace()
+                    .nth(1)
+                    .unwrap();
+                let sql = std::str::from_utf8(&request[end + 4..end + 4 + length]).unwrap();
+                if sql.starts_with("KILL QUERY ") {
+                    assert!(
+                        headers
+                            .lines()
+                            .any(|line| line == "authorization: bearer adaptive-fixture-a")
+                    );
+                }
+                return (target.to_owned(), sql.to_owned());
             }
         }
     }
@@ -290,6 +360,8 @@ fn first_probe_authentication_failure_does_not_dispatch_data() {
     assert!(drain(&mut stream).is_err());
     assert_eq!(fixture.requests.probes.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.requests.data.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.requests.cancels.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.requests.observations.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -342,6 +414,8 @@ fn probes_and_data_share_one_deadline() {
     assert_eq!(metrics.preparation.probe_queries, 2);
     assert!(metrics.preparation.selected);
     assert!(metrics.execution.is_none(), "data was not confirmed");
+    assert_eq!(fixture.requests.cancels.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.requests.observations.load(Ordering::SeqCst), 2);
 }
 
 #[test]
@@ -392,4 +466,59 @@ fn plan_cache_isolated_by_credentials_and_effective_settings() {
     assert_eq!(fixture.requests.probes.load(Ordering::SeqCst), 6);
     assert_eq!(fixture.requests.data.load(Ordering::SeqCst), 5);
     assert_eq!(fixture.requests.candidates.load(Ordering::SeqCst), 5);
+}
+
+#[test]
+fn server_limits_cover_probes_and_data() {
+    for (millis, settings, expected) in [
+        (None, None, "61"),
+        (Some("2500"), None, "3.5"),
+        (Some("300000"), None, "300"),
+        (Some("5000"), Some("max_execution_time=0.25"), "0.25"),
+        (Some("5000"), Some("max_execution_time=299"), "6"),
+    ] {
+        let mut fixture = Fixture::new(Behavior::CheckLimit(expected));
+        if let Some(ms) = millis {
+            fixture.options.insert("timeout_ms".into(), ms.into());
+        } else {
+            fixture.options.remove("timeout_ms");
+        }
+        let session = Session::from_options(&fixture.options).unwrap();
+        let mut stream = session
+            .start_selected(EXACT, Some(CANDIDATE), settings)
+            .unwrap();
+        assert_eq!(drain(&mut stream).unwrap(), 1);
+        assert_eq!(fixture.requests.probes.load(Ordering::SeqCst), 2);
+        assert_eq!(fixture.requests.candidates.load(Ordering::SeqCst), 1);
+        assert_eq!(fixture.requests.data.load(Ordering::SeqCst), 1);
+        let mut exact = session.start(EXACT, settings).unwrap();
+        assert_eq!(drain(&mut exact).unwrap(), 1);
+        assert_eq!(fixture.requests.data.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[test]
+fn server_limits_cannot_be_disabled_or_ambiguous() {
+    let fixture = Fixture::new(Behavior::Select);
+    let session = Session::from_options(&fixture.options).unwrap();
+    for bad in [
+        "max_execution_time=0",
+        "max_execution_time=0.0000001",
+        "max_execution_time=NaN",
+        "max_execution_time=inf",
+        "max_execution_time=-1",
+        "max_execution_time=301",
+        "max_execution_time=1, max_execution_time=2",
+        "timeout_before_checking_execution_speed=10",
+        "timeout_overflow_mode=break",
+    ] {
+        assert!(
+            session
+                .start_selected(EXACT, Some(CANDIDATE), Some(bad))
+                .is_err(),
+            "{bad}"
+        );
+    }
+    assert_eq!(fixture.requests.probes.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.requests.data.load(Ordering::SeqCst), 0);
 }

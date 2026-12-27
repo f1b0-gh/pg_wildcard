@@ -118,9 +118,11 @@ impl Preparation {
 pub(super) async fn select(
     client: &AntalyaClient,
     cache: &SharedCache,
+    active: &mut Option<antalya_rs::Execution>,
     exact: &str,
     candidate: &str,
     settings: Option<&str>,
+    timeout: Duration,
 ) -> Result<Preparation, Error> {
     let started = Instant::now();
     let mut p = Preparation::default();
@@ -140,9 +142,9 @@ pub(super) async fn select(
         p.elapsed = started.elapsed();
         return Ok(p);
     }
-    let base = estimate(client, exact, settings, &mut p).await?;
+    let base = estimate(client, active, exact, settings, timeout, &mut p).await?;
     let alternate = if base.is_some() {
-        estimate(client, candidate, settings, &mut p).await?
+        estimate(client, active, candidate, settings, timeout, &mut p).await?
     } else {
         None
     };
@@ -162,17 +164,23 @@ pub(super) async fn select(
 }
 async fn estimate(
     client: &AntalyaClient,
+    active: &mut Option<antalya_rs::Execution>,
     sql: &str,
     settings: Option<&str>,
+    timeout: Duration,
     p: &mut Preparation,
 ) -> Result<Option<libwildcard::antalya::PlanEstimate>, Error> {
     // SQL is an internally generated alternative, not an analyst-provided EXPLAIN.
-    let query = super::make_query(&format!("EXPLAIN json=1, indexes=1 {sql}"), settings)
-        .map_err(|_| Error::InvalidRequest)?
-        .setting("max_result_rows", "16")?
-        .setting("max_result_bytes", "1048576")?;
+    let query = super::make_query(
+        &format!("EXPLAIN json=1, indexes=1 {sql}"),
+        timeout,
+        settings,
+    )
+    .map_err(|_| Error::InvalidRequest)?
+    .setting("max_result_rows", "16")?
+    .setting("max_result_bytes", "1048576")?;
     p.probe_queries += 1;
-    let mut execution = client.fetch_arrow(query).await?;
+    let execution = active.insert(client.fetch_arrow(query).await?);
     let mut json = None;
     let mut valid = true;
     let mut budget = ProbeBudget::default();
@@ -202,6 +210,7 @@ async fn estimate(
         }
     }
     p.execution(execution.metrics());
+    *active = None;
     Ok(if valid {
         json.as_deref()
             .and_then(libwildcard::antalya::native_plan_estimate)

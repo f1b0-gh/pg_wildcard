@@ -214,3 +214,157 @@ fn worker_process_abort() {
     assert_eq!(out.status.signal(), Some(libc::SIGABRT));
     assert!(!out.status.core_dumped());
 }
+
+// The loopback peer holds the first response open and rejects the control.
+// A second request with the right ID, marker and user proves an attempt.
+fn held_request(probe: bool) {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    fn request(server: &TcpListener) -> (TcpStream, String) {
+        let until = Instant::now() + Duration::from_secs(4);
+        let mut socket = loop {
+            match server.accept() {
+                Ok((s, _)) => break s,
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < until, "missing HTTP request");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(err) => panic!("fixture accept: {err}"),
+            }
+        };
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut bytes = Vec::new();
+        loop {
+            let mut chunk = [0; 4096];
+            let n = socket.read(&mut chunk).unwrap();
+            assert!(n > 0 && bytes.len() + n <= 32768);
+            bytes.extend_from_slice(&chunk[..n]);
+            if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                let headers = String::from_utf8_lossy(&bytes[..end]).to_ascii_lowercase();
+                let size = headers
+                    .lines()
+                    .find_map(|h| h.strip_prefix("content-length:"))
+                    .map_or(0, |s| s.trim().parse::<usize>().unwrap());
+                if bytes.len() >= end + 4 + size {
+                    return (socket, String::from_utf8(bytes).unwrap());
+                }
+            }
+        }
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let owner = Session::from_options(&std::collections::HashMap::from([
+        (
+            "url".into(),
+            format!("http://{}", listener.local_addr().unwrap()),
+        ),
+        ("bearer_token".into(), "fixture-test".into()),
+        ("timeout_ms".into(), "8000".into()),
+    ]))
+    .unwrap();
+    let mut stream = owner
+        .start_selected("SELECT 17", probe.then_some("SELECT 18"), None)
+        .unwrap();
+    let (_socket, first) = request(&listener);
+    fn parameter<'a>(request: &'a str, name: &str) -> &'a str {
+        let target = request.split_ascii_whitespace().nth(1).unwrap();
+        let mut values = target
+            .split_once('?')
+            .unwrap()
+            .1
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .filter_map(|(key, value)| (key == name).then_some(value));
+        let value = values.next().unwrap();
+        assert!(values.next().is_none());
+        value
+    }
+    let id = parameter(&first, "query_id");
+    let nonce = parameter(&first, "log_comment");
+    assert!(uuid::Uuid::parse_str(id.strip_prefix("wildcard-").unwrap()).is_ok());
+    assert!(uuid::Uuid::parse_str(nonce).is_ok());
+    assert_eq!(first.contains("EXPLAIN"), probe);
+    let peer = std::thread::spawn(move || {
+        let (mut second, cancel) = request(&listener);
+        // Even a denied control must not be retried on repeated close.
+        second
+            .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        (listener, cancel)
+    });
+    let _ = stream.close(|| {});
+    let _ = stream.close(|| {});
+    assert!(stream.receive(|| {}).is_err());
+    drop(stream);
+    let (listener, cancel) = peer.join().unwrap();
+    assert!(cancel.contains("KILL QUERY"));
+    assert!(parameter(&cancel, "param_id") == id);
+    assert!(parameter(&cancel, "param_nonce") == nonce);
+    assert!(cancel.contains("log_comment") && cancel.contains("currentUser"));
+    assert_eq!(owner.limiter.available_permits(), 4);
+    assert_eq!(owner.pending.check(), Ok(()));
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
+fn cancel_pending_data_once() {
+    held_request(false);
+}
+
+#[test]
+fn cancel_pending_plan_probe_once() {
+    held_request(true);
+}
+
+#[test]
+fn closed_before_first_poll_never_dispatches() {
+    use super::super::until_closed;
+    use tokio::sync::mpsc;
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let (tx, mut rx) = mpsc::channel::<u8>(1);
+    let mut dispatched = false;
+    let work = async {
+        dispatched = true;
+        Ok(())
+    };
+    rx.close();
+    assert!(matches!(
+        rt.block_on(until_closed(&tx, work)),
+        Err(antalya_rs::Error::Unconfirmed)
+    ));
+    assert!(!dispatched);
+}
+
+#[test]
+fn cooperative_wait_falls_back_to_abort_once_the_budget_is_spent() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let pending = Arc::new(Pending::default());
+    let owner = session("test-token");
+    let permit = owner.limiter.clone().try_acquire_owned().unwrap();
+    let task = rt.spawn(async move {
+        let _held = permit;
+        std::future::pending::<()>().await;
+    });
+    let mut worker = Worker::new(task, pending.clone()).cooperative();
+    worker.deadline = Some(Instant::now());
+    assert_eq!(worker.cancel(|| {}), Err(PENDING));
+    drop(worker);
+    assert_eq!(pending.check(), Err(PENDING));
+    assert_eq!(owner.limiter.available_permits(), 3);
+    rt.block_on(tokio::task::yield_now());
+    assert_eq!(pending.check(), Ok(()));
+    assert_eq!(pending.check(), Ok(()));
+    assert_eq!(owner.limiter.available_permits(), 4);
+}
