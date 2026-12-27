@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Qualified test engines, all Apache-2.0. Other transitive versions are logged.
 # chdb-core pins the embedded engine as well as the Python front end.
-chdb==4.5.1
-chdb-core==26.11.1
+chdb==4.6.0
+chdb-core==26.12.0
 # The extra selects the compatible native core for DayTransform in the lake fixture.
 pyiceberg[sql-sqlite,pyarrow,pyiceberg-core]==0.12.0
-pyarrow==26.0.1
+pyarrow==27.0.0
