@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::super::{Producer, Session, Stream};
+use super::{PENDING, Pending, Worker};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+fn session(token: &str) -> Session {
+    Session::from_options(&std::collections::HashMap::from([(
+        "bearer_token".into(),
+        token.into(),
+    )]))
+    .unwrap()
+}
+
+#[test]
+fn overdue_drop_keeps_join_across_identities_until_destruction() {
+    // Don't drive this runtime until after admission has been tried again.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let owner = session("first-test-token");
+    let other = session("second-test-token");
+    let (producer, rx, terminal) =
+        Producer::channel(Some(owner.limiter.clone().try_acquire_owned().unwrap()));
+    let task = runtime.spawn(async move {
+        std::future::pending::<()>().await;
+        producer.finish(Ok(()));
+    });
+    let mut task = Worker::new(task, owner.pending.clone());
+    task.deadline = Some(Instant::now());
+    let stream = Stream {
+        rx,
+        terminal,
+        task,
+        metrics: Arc::default(),
+    };
+    drop(stream);
+    drop(owner);
+    assert_eq!(other.limiter.available_permits(), 3);
+    assert_eq!(other.start("SELECT 1", None).err(), Some(PENDING));
+    assert_eq!(other.pending.0.lock().unwrap().len(), 1);
+    drop(runtime);
+    assert_eq!(other.pending.check(), Ok(()));
+    assert!(other.pending.0.lock().unwrap().is_empty());
+    assert_eq!(other.limiter.available_permits(), 4);
+}
+
+#[test]
+fn runtime_shutdown_cannot_confirm_a_published_success() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let (producer, rx, terminal) = Producer::channel(None);
+    let (published, ready) = tokio::sync::oneshot::channel();
+    let task = runtime.spawn(async move {
+        producer.finish(Ok(()));
+        published.send(()).unwrap();
+        std::future::pending::<()>().await;
+    });
+    runtime.block_on(ready).unwrap();
+    assert!(!task.is_finished());
+    let mut stream = Stream {
+        rx,
+        terminal,
+        task: Worker::new(task, Arc::default()),
+        metrics: Arc::default(),
+    };
+    drop(runtime);
+    assert!(matches!(
+        stream.receive(|| {}),
+        Err(antalya_rs::Error::Unconfirmed)
+    ));
+    assert_eq!(stream.close(|| {}), Ok(()));
+}
+
+#[test]
+fn deferred_panic_is_reported_once_and_the_handle_is_consumed() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let pending = Arc::new(Pending::default());
+    struct PanicOnCancel;
+    impl Drop for PanicOnCancel {
+        fn drop(&mut self) {
+            panic!("injected cancellation panic");
+        }
+    }
+    let guard = PanicOnCancel;
+    let task = runtime.spawn(async move {
+        let _guard = guard;
+        std::future::pending::<()>().await;
+    });
+    let mut worker = Worker::new(task, pending.clone());
+    worker.deadline = Some(Instant::now());
+    assert_eq!(worker.cancel(|| {}), Err(PENDING));
+    drop(worker);
+    drop(runtime);
+    assert_eq!(
+        pending.check(),
+        Err("previous Antalya scan worker panicked during cancellation")
+    );
+    assert_eq!(pending.check(), Ok(()));
+}
+
+#[test]
+fn normal_completion_waits_for_worker_return_with_interrupt_checks() {
+    let owner = session("test-token");
+    let (producer, rx, terminal) = Producer::channel(None);
+    let (published, ready) = std::sync::mpsc::channel();
+    let (resume, gate) = tokio::sync::oneshot::channel();
+    let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let marker = finished.clone();
+    let task = owner.runtime.spawn(async move {
+        producer.finish(Ok(()));
+        published.send(()).unwrap();
+        gate.await.unwrap();
+        marker.store(true, std::sync::atomic::Ordering::Release);
+    });
+    ready.recv_timeout(Duration::from_secs(2)).unwrap();
+    let mut stream = Stream {
+        rx,
+        terminal,
+        task: Worker::new(task, owner.pending.clone()),
+        metrics: Arc::default(),
+    };
+    let mut checks = 0;
+    let mut resume = Some(resume);
+    let result = stream.receive(|| {
+        checks += 1;
+        if checks == 2 {
+            resume.take().unwrap().send(()).unwrap();
+        }
+    });
+    assert!(matches!(result, Ok(super::super::Poll::Complete)));
+    assert!(finished.load(std::sync::atomic::Ordering::Acquire));
+    assert_eq!(stream.close(|| {}), Ok(()));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "opt-in standalone harness only, aborts an isolated no-core child"]
+fn worker_process_abort() {
+    use std::{
+        io::Write,
+        os::unix::process::ExitStatusExt,
+        process::{Command, Stdio},
+    };
+
+    const CHILD: &str = "WILDCARD_TEST_ABORT_CHILD";
+    const MARKER: &[u8] = b"worker armed with producer and permit\n";
+    const ARGS: [&str; 5] = [
+        "--exact",
+        "transport::worker::tests::worker_process_abort",
+        "--ignored",
+        "--nocapture",
+        "--test-threads=1",
+    ];
+    assert_eq!(env!("CARGO_PKG_NAME"), "wildcard-fdw-transport-tests");
+    // A piped core handler can ignore RLIMIT_CORE. Never run with one.
+    assert_eq!(
+        std::fs::read_to_string("/proc/sys/kernel/core_pattern")
+            .unwrap()
+            .trim(),
+        "core"
+    );
+    if std::env::var_os(CHILD).is_some() {
+        assert_eq!(std::env::var(CHILD).unwrap(), "armed");
+        assert!(std::env::args().skip(1).eq(ARGS));
+        let limits = std::fs::read_to_string("/proc/self/limits").unwrap();
+        assert!(limits.lines().any(|line| {
+            line.split_whitespace()
+                .eq(["Max", "core", "file", "size", "0", "0", "bytes"])
+        }));
+        let owner = session("abort-test-token");
+        let limiter = owner.limiter.clone();
+        let (producer, _rx, _terminal) =
+            Producer::channel(Some(limiter.clone().try_acquire_owned().unwrap()));
+        let task = owner.runtime.spawn(async move {
+            let _live = producer;
+            assert_eq!(limiter.available_permits(), 3);
+            let mut err = std::io::stderr().lock();
+            err.write_all(MARKER).unwrap();
+            err.flush().unwrap();
+            std::process::abort();
+        });
+        let result = owner.runtime.block_on(task);
+        panic!("worker returned unexpectedly: {result:?}");
+    }
+
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "ulimit -c 0 && exec \"$@\"", "worker-test"])
+        .arg(std::env::current_exe().unwrap())
+        .args(ARGS)
+        .env(CHILD, "armed")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            result => {
+                let _ = child.kill();
+                child.wait().unwrap();
+                panic!("worker child failed to exit in time: {result:?}");
+            }
+        }
+    }
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.stderr, MARKER);
+    assert_eq!(out.status.signal(), Some(libc::SIGABRT));
+    assert!(!out.status.core_dumped());
+}

@@ -7,12 +7,13 @@ mod adaptive;
 mod adaptive_tests;
 #[path = "signals.rs"]
 mod signals;
+#[path = "worker.rs"]
+mod worker;
 use antalya_rs::{AntalyaClient, BudgetedBatch, Config, Credentials, Endpoint, Query};
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
     future::Future,
-    pin::Pin,
     sync::{Arc, Mutex},
     task::{Context, Poll as TaskPoll, Wake, Waker},
     time::{Duration, Instant},
@@ -20,8 +21,8 @@ use std::{
 use tokio::{
     runtime::Runtime,
     sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot},
-    task::JoinHandle,
 };
+use worker::{Pending, Worker};
 
 pub const MAX_BATCH_BYTES: usize = 16 * 1024 * 1024;
 const CACHE_CAP: usize = 4;
@@ -38,12 +39,14 @@ pub struct Session {
     runtime: Arc<Runtime>,
     client: AntalyaClient,
     limiter: Arc<Semaphore>,
+    pending: Arc<Pending>,
     plans: adaptive::SharedCache,
     timeout: Duration,
 }
 struct Cache {
     runtime: Arc<Runtime>,
     limiter: Arc<Semaphore>,
+    pending: Arc<Pending>,
     clients: VecDeque<(Identity, AntalyaClient, adaptive::SharedCache)>,
 }
 thread_local! { static CACHE: RefCell<Option<Cache>> = const { RefCell::new(None) }; }
@@ -114,6 +117,7 @@ impl Session {
                 *cache = Some(Cache {
                     runtime: Arc::new(runtime),
                     limiter: Arc::new(Semaphore::new(4)),
+                    pending: Arc::default(),
                     clients: VecDeque::new(),
                 });
             }
@@ -139,6 +143,7 @@ impl Session {
                 runtime: cache.runtime.clone(),
                 client,
                 limiter: cache.limiter.clone(),
+                pending: cache.pending.clone(),
                 plans,
                 timeout,
             })
@@ -154,6 +159,7 @@ impl Session {
         candidate: Option<&str>,
         settings: Option<&str>,
     ) -> Result<Stream, &'static str> {
+        self.pending.check()?;
         let query = make_query(sql, settings)?;
         let alternative = candidate.map(|s| make_query(s, settings)).transpose()?;
         let exact_sql = sql.to_owned();
@@ -236,7 +242,7 @@ impl Session {
         Ok(Stream {
             rx,
             terminal,
-            task,
+            task: Worker::new(task, self.pending.clone()),
             metrics,
         })
     }
@@ -502,13 +508,12 @@ impl Drop for Producer {
 pub struct Stream {
     rx: EventReceiver,
     terminal: TerminalReceiver,
-    task: JoinHandle<()>,
+    task: Worker,
     metrics: Arc<Mutex<StreamMetrics>>,
 }
 enum Event {
     Schema(arrow_schema::SchemaRef),
     Batch(BudgetedBatch),
-    Complete,
 }
 pub enum Poll {
     #[cfg(test)]
@@ -520,27 +525,17 @@ pub enum Poll {
 impl Stream {
     /// Wait for local task destruction, not for server cancellation. A timeout
     /// leaves its permit owned by the old task until Tokio can destroy it.
-    pub fn close(&mut self, mut check_interrupt: impl FnMut()) -> Result<(), &'static str> {
+    pub fn close(&mut self, check_interrupt: impl FnMut()) -> Result<(), &'static str> {
         {
             let mut rx = self.rx.lock().unwrap_or_else(|e| e.into_inner());
             rx.close();
             while rx.try_recv().is_ok() {}
         }
-        self.task.abort();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while !self.task.is_finished() {
-            check_interrupt();
-            if Instant::now() >= deadline {
-                return Err("Antalya worker cancellation is still pending");
-            }
-            let waker = Waker::from(Arc::new(BackendWake(std::thread::current())));
-            let mut cx = Context::from_waker(&waker);
-            if Pin::new(&mut self.task).poll(&mut cx).is_ready() {
-                break;
-            }
-            std::thread::park_timeout(Duration::from_millis(5));
-        }
-        Ok(())
+        // A receipt buffered before cancellation cannot confirm a stream
+        // whose unread batches were discarded locally.
+        self.terminal.close();
+        let _ = self.terminal.try_recv();
+        self.task.cancel(check_interrupt)
     }
     pub fn metrics(&self) -> StreamMetrics {
         self.metrics
@@ -548,39 +543,39 @@ impl Stream {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
     }
-    fn event(
-        &self,
-        event: Option<Result<Event, antalya_rs::Error>>,
-    ) -> Result<Poll, antalya_rs::Error> {
-        match event {
-            Some(Ok(Event::Schema(schema))) => Ok(Poll::Schema(schema)),
-            Some(Ok(Event::Batch(batch))) => {
+    fn event(&self, event: Result<Event, antalya_rs::Error>) -> Result<Poll, antalya_rs::Error> {
+        match event? {
+            Event::Schema(schema) => Ok(Poll::Schema(schema)),
+            Event::Batch(batch) => {
                 let mut m = self.metrics.lock().unwrap_or_else(|e| e.into_inner());
                 m.batches = m.batches.saturating_add(1);
                 m.rows = m.rows.saturating_add(batch.num_rows() as u64);
                 m.charged_bytes = m.charged_bytes.saturating_add(batch.charged_bytes() as u64);
                 Ok(Poll::Batch(batch))
             }
-            Some(Ok(Event::Complete)) => Ok(Poll::Complete),
-            Some(Err(error)) => Err(error),
-            None => Err(antalya_rs::Error::Unconfirmed),
         }
     }
     #[cfg(test)]
     pub fn poll(&mut self) -> Result<Poll, antalya_rs::Error> {
         let event = self.rx.lock().unwrap_or_else(|e| e.into_inner()).try_recv();
         match event {
-            Ok(event) => self.event(Some(event)),
+            Ok(event) => self.event(event),
             Err(mpsc::error::TryRecvError::Empty) => Ok(Poll::Pending),
-            Err(mpsc::error::TryRecvError::Disconnected) => self.terminal_event(),
+            Err(mpsc::error::TryRecvError::Disconnected) if !self.task.is_finished() => {
+                Ok(Poll::Pending)
+            }
+            Err(mpsc::error::TryRecvError::Disconnected) => self.terminal_event(|| {}),
         }
     }
-    fn terminal_event(&mut self) -> Result<Poll, antalya_rs::Error> {
-        let result = self
-            .terminal
+    fn terminal_event(&mut self, check_interrupt: impl FnMut()) -> Result<Poll, antalya_rs::Error> {
+        self.terminal
             .try_recv()
-            .unwrap_or(Err(antalya_rs::Error::Unconfirmed));
-        self.event(Some(result.map(|()| Event::Complete)))
+            .map_err(|_| antalya_rs::Error::Unconfirmed)??;
+        if self.task.returned(check_interrupt) {
+            Ok(Poll::Complete)
+        } else {
+            Err(antalya_rs::Error::Unconfirmed)
+        }
     }
     /// Tokio registers a waker before returning Pending. unpark retains a token,
     /// so an arrival between poll_recv and park cannot be lost. No PostgreSQL
@@ -599,8 +594,8 @@ impl Stream {
                 .unwrap_or_else(|e| e.into_inner())
                 .poll_recv(&mut cx);
             match event {
-                TaskPoll::Ready(Some(event)) => return self.event(Some(event)),
-                TaskPoll::Ready(None) => return self.terminal_event(),
+                TaskPoll::Ready(Some(event)) => return self.event(event),
+                TaskPoll::Ready(None) => return self.terminal_event(check_interrupt),
                 TaskPoll::Pending => {
                     let start = Instant::now();
                     std::thread::park_timeout(Duration::from_millis(10));
@@ -651,7 +646,7 @@ mod tests {
         let mut stream = Stream {
             rx,
             terminal,
-            task,
+            task: Worker::new(task, Arc::default()),
             metrics,
         };
         let deadline = Instant::now() + Duration::from_secs(2);
@@ -778,7 +773,7 @@ mod tests {
             let mut stream = Stream {
                 rx,
                 terminal,
-                task,
+                task: Worker::new(task, Arc::default()),
                 metrics,
             };
             assert!(matches!(stream.receive(|| {}), Ok(Poll::Schema(_))));
@@ -829,8 +824,70 @@ mod tests {
         let mut stream = Stream {
             rx,
             terminal,
-            task,
+            task: Worker::new(task, Arc::default()),
             metrics,
+        };
+        assert!(matches!(
+            stream.receive(|| {}),
+            Err(antalya_rs::Error::Unconfirmed)
+        ));
+        for _ in 0..2 {
+            assert_eq!(stream.close(|| {}), Err("Antalya scan worker panicked"));
+        }
+    }
+
+    #[test]
+    fn closing_with_unread_data_invalidates_buffered_success() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (producer, rx, terminal) = Producer::channel(None);
+        let schema = Arc::new(arrow_schema::Schema::empty());
+        let retained = Arc::downgrade(&schema);
+        assert!(producer.tx.try_send(Ok(Event::Schema(schema))).is_ok());
+        let task = runtime.spawn(async move { producer.finish(Ok(())) });
+        runtime.block_on(async {
+            while !task.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        });
+        let mut stream = Stream {
+            rx,
+            terminal,
+            task: Worker::new(task, Arc::default()),
+            metrics: Arc::default(),
+        };
+        assert!(!stream.terminal.is_empty());
+        assert_eq!(stream.close(|| {}), Ok(()));
+        assert!(retained.upgrade().is_none());
+        for _ in 0..2 {
+            assert!(matches!(
+                stream.receive(|| {}),
+                Err(antalya_rs::Error::Unconfirmed)
+            ));
+        }
+    }
+
+    #[test]
+    fn success_receipt_cannot_mask_worker_panic() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (producer, rx, terminal) = Producer::channel(None);
+        let task = runtime.spawn(async move {
+            producer.finish(Ok(()));
+            panic!("injected panic after terminal publication");
+        });
+        runtime.block_on(async {
+            while !task.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        });
+        let mut stream = Stream {
+            rx,
+            terminal,
+            task: Worker::new(task, Arc::default()),
+            metrics: Arc::new(Mutex::new(StreamMetrics::default())),
         };
         assert!(matches!(
             stream.receive(|| {}),
@@ -861,7 +918,7 @@ mod tests {
         let mut stream = Stream {
             rx,
             terminal,
-            task,
+            task: Worker::new(task, Arc::default()),
             metrics: Arc::new(Mutex::new(StreamMetrics::default())),
         };
         assert!(matches!(
@@ -911,7 +968,7 @@ mod tests {
         let mut stream = Stream {
             rx,
             terminal,
-            task,
+            task: Worker::new(task, Arc::default()),
             metrics,
         };
         assert!(matches!(
@@ -940,12 +997,18 @@ mod tests {
         let mut stream = Stream {
             rx,
             terminal,
-            task,
+            task: Worker::new(task, Arc::default()),
             metrics: Arc::new(Mutex::new(StreamMetrics::default())),
         };
         let started = Instant::now();
         assert!(stream.close(|| {}).is_err());
         assert!(started.elapsed() < Duration::from_secs(5));
+        let mut repeated_waits = 0;
+        assert!(stream.close(|| repeated_waits += 1).is_err());
+        assert_eq!(
+            repeated_waits, 0,
+            "a retry must share the original deadline"
+        );
         assert!(retained.upgrade().is_none());
         assert_eq!(
             limiter.available_permits(),
@@ -997,7 +1060,7 @@ mod tests {
         let mut stream = Stream {
             rx,
             terminal,
-            task,
+            task: Worker::new(task, Arc::default()),
             metrics: Arc::new(Mutex::new(StreamMetrics::default())),
         };
         let mut interrupts = 0;
@@ -1173,7 +1236,7 @@ mod tests {
         let stream = Stream {
             rx,
             terminal,
-            task,
+            task: Worker::new(task, Arc::default()),
             metrics: Arc::new(Mutex::new(StreamMetrics::default())),
         };
         let (dropping_tx, dropping_rx) = std::sync::mpsc::channel();

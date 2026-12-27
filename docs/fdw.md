@@ -174,13 +174,24 @@ Confirmed success and other errors preserve queued data before delivering their
 terminal status; such queued batches can outlive the producer permit.
 Sending to a closed queue is an unconfirmed failure, not successful completion.
 
-Explicit cancellation clears the unread queue, aborts the local task and waits
-up to two seconds for task destruction while checking PostgreSQL interrupts.
-If destruction is delayed, cleanup reports that cancellation is still pending
-and the task keeps its scan permit until it is destroyed. This acknowledges
-local cleanup only; it does not prove that the remote query or a running DNS
-lookup has stopped. Deadline cleanup also depends on the runtime being able to
-poll and destroy the asynchronous task.
+The local worker must also return normally before the FDW reports completion.
+A success receipt followed by a cancelled task, panic or missing join is
+unconfirmed. Normal completion checks backend interrupts during the join.
+Cleanup after an error closes the receiver, discards unread data and requests
+task cancellation. A cancelled join acknowledges local destruction only. A
+panicked join is an error, even if the task was already marked finished.
+
+The first join attempt starts one two-second wait budget for that scan. A retry
+or destructor uses only the remaining time. Destructors never call PostgreSQL
+or raise a second SQL error. When the wait expires, the backend retains the
+join handle across client changes. New scans fail while cancellation is still
+pending. The next admission checks the handle again and reports a late worker
+panic once. The producer owns its permit until its own cleanup finishes.
+
+These checks concern the local scan task. They cannot establish that the remote
+query or a running DNS lookup has stopped. If the process aborts, Rust cleanup,
+joins and terminal publication are not guaranteed. No in-process code can
+confirm that scan after an abort.
 
 ## Tuple boundary and budgets
 
