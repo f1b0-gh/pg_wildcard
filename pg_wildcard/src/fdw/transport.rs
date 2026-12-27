@@ -26,6 +26,7 @@ use worker::{Pending, Worker};
 
 pub const MAX_BATCH_BYTES: usize = 16 * 1024 * 1024;
 const CACHE_CAP: usize = 4;
+const CONTROL_BUDGET: Duration = Duration::from_secs(1);
 #[derive(Clone, PartialEq, Eq)]
 struct Identity {
     url: String,
@@ -160,8 +161,11 @@ impl Session {
         settings: Option<&str>,
     ) -> Result<Stream, &'static str> {
         self.pending.check()?;
-        let query = make_query(sql, settings)?;
-        let alternative = candidate.map(|s| make_query(s, settings)).transpose()?;
+        let timeout = self.timeout;
+        let query = make_query(sql, timeout, settings)?;
+        let alternative = candidate
+            .map(|s| make_query(s, timeout, settings))
+            .transpose()?;
         let exact_sql = sql.to_owned();
         let candidate = candidate.map(str::to_owned);
         let settings = settings.map(str::to_owned);
@@ -178,14 +182,20 @@ impl Session {
         let producer_metrics = metrics.clone();
         let task = self.runtime.spawn(async move {
             // One wall-clock budget encloses plan probes, data, backpressure and proof.
-            let result = complete_before(deadline, async {
+            // Keep the execution outside the future that the deadline or
+            // receiver can discard. A plan probe and the final data request
+            // never run concurrently on one scan.
+            let mut active = None;
+            let work = complete_before(deadline, async {
                 let selected = if let Some(candidate) = candidate.as_deref() {
                     let preparation = adaptive::select(
                         &client,
                         &plans,
+                        &mut active,
                         &exact_sql,
                         candidate,
                         settings.as_deref(),
+                        timeout,
                     )
                     .await?;
                     let selected = preparation.selected;
@@ -203,7 +213,7 @@ impl Session {
                 } else {
                     query
                 };
-                let mut execution = client.fetch_arrow(query).await?;
+                let execution = active.insert(client.fetch_arrow(query).await?);
                 {
                     let mut m = producer_metrics.lock().unwrap_or_else(|e| e.into_inner());
                     m.last_query_id = execution.query_id().to_owned();
@@ -235,18 +245,47 @@ impl Session {
                     .unwrap_or_else(|e| e.into_inner())
                     .execution = Some(execution.metrics());
                 Ok(())
-            })
-            .await;
+            });
+            let result = until_closed(&producer.tx, work).await;
+            if let Some(mut execution) = active
+                && result.is_err()
+                && matches!(
+                    execution.outcome(),
+                    antalya_rs::Outcome::Running | antalya_rs::Outcome::Unknown
+                )
+            {
+                // One best-effort attempt scoped by ID, log comment and user.
+                // Neither acknowledgement nor control failure can turn an
+                // interrupted scan into success. Keep the permit until done.
+                let _ = tokio::time::timeout(CONTROL_BUDGET, execution.cancel()).await;
+            }
             producer.finish(result);
         });
         Ok(Stream {
             rx,
             terminal,
-            task: Worker::new(task, self.pending.clone()),
+            task: Worker::new(task, self.pending.clone()).cooperative(),
             metrics,
         })
     }
 }
+// The receiver closes even on PostgreSQL error cleanup. Poll its wakeup
+// first so a stream closed before the first poll dispatches nothing.
+async fn until_closed<T>(
+    tx: &mpsc::Sender<T>,
+    work: impl Future<Output = Result<(), antalya_rs::Error>>,
+) -> Result<(), antalya_rs::Error> {
+    let mut closed = std::pin::pin!(tx.closed());
+    let mut work = std::pin::pin!(work);
+    std::future::poll_fn(|cx| {
+        if closed.as_mut().poll(cx).is_ready() {
+            return TaskPoll::Ready(Err(antalya_rs::Error::Unconfirmed));
+        }
+        work.as_mut().poll(cx)
+    })
+    .await
+}
+
 async fn complete_before(
     deadline: tokio::time::Instant,
     future: impl Future<Output = Result<(), antalya_rs::Error>>,
@@ -266,7 +305,14 @@ fn check_deadline(deadline: tokio::time::Instant) -> Result<(), antalya_rs::Erro
         Ok(())
     }
 }
-fn make_query(sql: &str, settings: Option<&str>) -> Result<Query, &'static str> {
+fn make_query(sql: &str, timeout: Duration, settings: Option<&str>) -> Result<Query, &'static str> {
+    // The local scan can be interrupted before its one control attempt
+    // completes. Bound each independent server request even if the backend dies.
+    let mut server_limit = timeout
+        .saturating_add(CONTROL_BUDGET)
+        .min(Duration::from_secs(300))
+        .as_secs_f64();
+    let mut explicit_limit = false;
     let mut query = Query::new(sql, format!("wildcard-{}", uuid::Uuid::new_v4()))
         .map_err(|_| "invalid query envelope")?
         // Keep the existing default; only the bounded option below may replace it.
@@ -309,10 +355,18 @@ fn make_query(sql: &str, settings: Option<&str>) -> Result<Query, &'static str> 
                     .parse::<u16>()
                     .ok()
                     .is_some_and(|n| (1..=64).contains(&n)),
-                "max_execution_time" => value
-                    .parse::<f64>()
-                    .ok()
-                    .is_some_and(|n| n.is_finite() && n > 0.0 && n <= 300.0),
+                "max_execution_time" => {
+                    let seconds = value
+                        .parse::<f64>()
+                        .map_err(|_| "invalid FDW setting value")?;
+                    // A sub-microsecond value can round to zero (unlimited).
+                    if explicit_limit || !(0.000_001..=300.0).contains(&seconds) {
+                        return Err("invalid FDW setting value");
+                    }
+                    explicit_limit = true;
+                    server_limit = server_limit.min(seconds);
+                    continue;
+                }
                 "iceberg_snapshot_id" => value.parse::<i64>().ok().is_some_and(|n| n > 0),
                 "object_storage_cluster" => {
                     !value.is_empty()
@@ -332,6 +386,9 @@ fn make_query(sql: &str, settings: Option<&str>) -> Result<Query, &'static str> 
         }
     }
     for (key, value) in [
+        ("max_execution_time", server_limit.to_string().as_str()),
+        ("timeout_before_checking_execution_speed", "0"),
+        ("timeout_overflow_mode", "throw"),
         ("max_result_rows", "1000000"),
         ("max_result_bytes", "67108864"),
         ("result_overflow_mode", "throw"),
@@ -523,7 +580,7 @@ pub enum Poll {
     Complete,
 }
 impl Stream {
-    /// Wait for local task destruction, not for server cancellation. A timeout
+    /// A successful close proves only local task destruction. A timeout
     /// leaves its permit owned by the old task until Tokio can destroy it.
     pub fn close(&mut self, check_interrupt: impl FnMut()) -> Result<(), &'static str> {
         {
@@ -1078,7 +1135,12 @@ mod tests {
     fn block_size_setting_is_bounded() {
         for value in ["1", "1024", "4096", "16384"] {
             assert!(
-                make_query("SELECT 1", Some(&format!("max_block_size={value}"))).is_ok(),
+                make_query(
+                    "SELECT 1",
+                    Duration::from_secs(3),
+                    Some(&format!("max_block_size={value}"))
+                )
+                .is_ok(),
                 "valid bounded block size: {value}"
             );
         }
@@ -1091,16 +1153,31 @@ mod tests {
             "1; SELECT 2",
             "18446744073709551616",
         ] {
-            assert!(make_query("SELECT 1", Some(&format!("max_block_size={value}"))).is_err());
+            assert!(
+                make_query(
+                    "SELECT 1",
+                    Duration::from_secs(3),
+                    Some(&format!("max_block_size={value}"))
+                )
+                .is_err()
+            );
         }
         assert!(
             make_query(
                 "SELECT 1",
+                Duration::from_secs(3),
                 Some("max_block_size=4096,max_result_bytes=999999999")
             )
             .is_err()
         );
-        assert!(make_query("SELECT 1", Some("max_block_size=4096,log_queries=0")).is_err());
+        assert!(
+            make_query(
+                "SELECT 1",
+                Duration::from_secs(3),
+                Some("max_block_size=4096,log_queries=0")
+            )
+            .is_err()
+        );
     }
     #[test]
     fn auth_and_settings_fail_closed() {
@@ -1117,7 +1194,10 @@ mod tests {
             "malformed",
         ] {
             // Numeric values must be validated before transport too.
-            assert!(make_query("SELECT 1", Some(bad)).is_err(), "{bad}");
+            assert!(
+                make_query("SELECT 1", Duration::from_secs(3), Some(bad)).is_err(),
+                "{bad}"
+            );
         }
     }
     #[test]
@@ -1348,7 +1428,14 @@ mod tests {
     #[test]
     fn block_size_reaches_transport_without_changing_safety_limits() {
         // Check acceptance before starting a server, including during the RED run.
-        assert!(make_query("SELECT 1", Some("max_block_size=4096")).is_ok());
+        assert!(
+            make_query(
+                "SELECT 1",
+                Duration::from_secs(3),
+                Some("max_block_size=4096")
+            )
+            .is_ok()
+        );
         for (setting, expected) in [(None, "1024"), (Some("max_block_size=4096"), "4096")] {
             let (options, fixture) = http_fixture_block_size(
                 include_bytes!("../../tests/fixtures/empty-u64.arrow"),

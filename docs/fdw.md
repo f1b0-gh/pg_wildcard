@@ -50,9 +50,31 @@ identity includes the token. Protect catalog access to mapping credentials.
 
 Authentication and endpoint options cannot be overridden on foreign tables.
 Allowed settings are `max_threads` (1–64), `max_block_size` (1–16384; default
-1024), `max_execution_time` (>0 and ≤300 seconds), `object_storage_cluster`
+1024), `max_execution_time` (0.000001–300 seconds, at most once),
+`object_storage_cluster`
 (a short cluster name), and `iceberg_snapshot_id` (positive integer). They are
 encoded as HTTP settings, not interpolated as arbitrary SQL.
+
+### When cancellation cannot reach ClickHouse
+
+The wrapper sends a server timeout on every data request and each adaptive
+`EXPLAIN`. In seconds the limit is the smallest of 300, `timeout_ms / 1000 + 1`,
+and any explicit `max_execution_time`. The extra second allows the bounded
+cancellation attempt to complete. For example, the default is 61 seconds per
+request. With `timeout_ms=5000`, a table setting of 0.25 seconds still applies,
+while a setting of 299 seconds results in 6 seconds.
+
+Each request gets its own limit. The local scan still has one shared deadline.
+ClickHouse checks elapsed time during execution, so it can exceed the requested
+duration before reaching a check. The wrapper fixes
+`timeout_before_checking_execution_speed=0` and `timeout_overflow_mode=throw` so
+that hitting the limit raises an error instead of returning partial results as
+a complete scan. Attempts to override either setting fail before dispatch.
+
+Check the ClickHouse profile before rollout. The server may reject settings
+changes or enforce stricter constraints. Preserve any stricter limit in the
+effective FDW settings and enforce it in the server profile where required.
+Test an ordinary query and an intentional timeout with the mapped principal.
 
 ## Local and remote indexes
 
@@ -177,9 +199,10 @@ Sending to a closed queue is an unconfirmed failure, not successful completion.
 The local worker must also return normally before the FDW reports completion.
 A success receipt followed by a cancelled task, panic or missing join is
 unconfirmed. Normal completion checks backend interrupts during the join.
-Cleanup after an error closes the receiver, discards unread data and requests
-task cancellation. A cancelled join acknowledges local destruction only. A
-panicked join is an error, even if the task was already marked finished.
+Cleanup closes the receiver, discards unread data and signals the worker.
+A forced abort is the fallback when the join budget expires. A cancelled
+join acknowledges local destruction only. A panicked join is an error, even
+if the task was already marked finished.
 
 The first join attempt starts one two-second wait budget for that scan. A retry
 or destructor uses only the remaining time. Destructors never call PostgreSQL
@@ -188,10 +211,73 @@ join handle across client changes. New scans fail while cancellation is still
 pending. The next admission checks the handle again and reports a late worker
 panic once. The producer owns its permit until its own cleanup finishes.
 
+The scan watches its receiver even while waiting for an adaptive EXPLAIN,
+a data batch or a queue slot. On interruption, deadline or another unfinished
+read, it keeps the current execution long enough to attempt one cancellation
+through the Antalya client. The request targets the original query ID, log
+comment and mapping user. A closed receiver before the first task poll
+prevents dispatch. A completed execution needs no cancellation.
+
+Cleanup allows up to one additional second of cooperative control I/O
+inside the existing two-second local join budget when close initiates it.
+The task keeps its permit during this work. If the join budget expires,
+the backend requests a Tokio abort and retains the handle as described above.
+No detached cleanup task is started. The caller still receives the original
+failure. A refusal, loss of connectivity, timeout or race with completion
+can leave remote termination unknown. A local join or an accepted KILL
+alone cannot confirm remote termination. The client needs permission to
+cancel its own query. This mechanism neither requires nor grants the ability
+to cancel other users' work.
+
+In the PostgreSQL 19 and ClickHouse cancellation test, the scoped control needed
+`SELECT ON system.processes` in addition to the existing control and log
+privileges. Review query visibility before granting access to a process table.
+The wrapper does not change grants. A denied or unconfirmed cancellation can
+leave work running on the server.
+
 These checks concern the local scan task. They cannot establish that the remote
 query or a running DNS lookup has stopped. If the process aborts, Rust cleanup,
 joins and terminal publication are not guaranteed. No in-process code can
 confirm that scan after an abort.
+
+### Check cancellation privileges
+
+Use a distinct ClickHouse principal for each trust boundary. Run the following
+checks as the mapped principal. Have an operator keep a different user's
+synthetic query active and confirm it is live on both sides of the visibility
+check.
+
+```sql
+CHECK GRANT KILL QUERY ON *.*;
+CHECK GRANT SELECT ON system.processes;
+SELECT countIf(user = currentUser()) > 0 AS own_visible,
+       countIf(user != currentUser()) AS other_visible
+FROM system.processes;
+```
+
+For a principal intended to cancel only its own queries, expect the first
+check to return 0. Check the visibility of the process table before allowing
+its use. Aim for 1 on the second check and a visibility row of `1, 0`.
+If the first result is 1, the mapped principal has broader cancellation
+authority. If the last count is nonzero, the principal can see other users'
+queries. Ask the administrator to review roles and row policies in either
+case. Do not grant global cancellation to solve a process table denial.
+
+After configuring access, interrupt a synthetic read and check the matching
+data query's terminal event, the absence of remaining work, and completion
+of the unrelated query. A successful control request alone cannot establish
+that the target stopped. Repeat with cancellation denied to verify the server
+timeout. Review log access separately. Shared logins can still see each
+other's work under a same-user policy.
+
+In a disposable ClickHouse check, the mapped user already had read access
+to its test data. After a denial on the process table, the operator added
+a restrictive `user = currentUser()` policy on `system.processes` for that
+user and granted it `SELECT` on that table. With no global `KILL QUERY` grant,
+the scoped request stopped its own read. An unrelated user's query stayed
+hidden in the visibility check and completed normally. Verify those outcomes
+on your server before rollout. Existing policies and roles can affect both
+visibility and cancellation.
 
 ## Tuple boundary and budgets
 

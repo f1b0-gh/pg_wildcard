@@ -57,6 +57,9 @@ impl Pending {
 }
 
 pub(super) struct Worker {
+    // Production scans watch the closed receiver and retain the remote
+    // execution for bounded cleanup. Other jobs require an immediate abort.
+    cooperative: bool,
     state: State,
     pending: Arc<Pending>,
     deadline: Option<Instant>,
@@ -71,10 +74,16 @@ enum State {
 impl Worker {
     pub(super) fn new(task: JoinHandle<()>, pending: Arc<Pending>) -> Self {
         Self {
+            cooperative: false,
             state: State::Running(task),
             pending,
             deadline: None,
         }
+    }
+
+    pub(super) fn cooperative(mut self) -> Self {
+        self.cooperative = true;
+        self
     }
 
     #[cfg(test)]
@@ -93,13 +102,20 @@ impl Worker {
     }
 
     pub(super) fn cancel(&mut self, check_interrupt: impl FnMut()) -> Result<(), &'static str> {
-        if let State::Running(task) = &self.state {
+        if !self.cooperative
+            && let State::Running(task) = &self.state
+        {
             task.abort();
         }
         match self.wait(check_interrupt) {
             Some(Exit::Returned | Exit::Cancelled) => Ok(()),
             Some(Exit::Panicked) => Err(PANICKED),
-            None => Err(PENDING),
+            None => {
+                if let State::Running(task) = &self.state {
+                    task.abort();
+                }
+                Err(PENDING)
+            }
         }
     }
 
