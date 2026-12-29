@@ -7,8 +7,8 @@ original log line. The same matcher verifies candidate rows in Rust and PostgreS
 
 | Version | Rust default | PostgreSQL default |
 |---|---|---|
-| [GitHub checkout 0.2.4](docs/build.md) | Matcher and Quickwit | PostgreSQL 19 with native Quickwit and REST |
-| [Published 0.2.3 packages](docs/releases.md) | Matcher only | PostgreSQL 18 with Antalya |
+| [0.2.4](docs/releases.md) | Matcher and Quickwit | PostgreSQL 19 with native Quickwit and REST |
+| [0.2.3](https://github.com/f1b0-gh/pg_wildcard/tree/v0.2.3) | Matcher only | PostgreSQL 18 with Antalya |
 
 ## Choosing a search path
 
@@ -21,13 +21,13 @@ original log line. The same matcher verifies candidate rows in Rust and PostgreS
   predicates and file pruning on ClickHouse, enable [Antalya](docs/fdw.md).
   Keep that feature enabled when upgrading an existing Antalya installation.
 
-## Quick start with the published 0.2.3 library
+## Quick start with libwildcard 0.2.4
 
 Add the matcher to a Rust project.
 
 ```toml
 [dependencies]
-libwildcard = "=0.2.3"
+libwildcard = "=0.2.4"
 ```
 
 ```rust
@@ -42,12 +42,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The 0.2.3 library enables only the matcher by default. Select `hot` for Antalya
-SQL, `puffin` for indexes or `cold` for Parquet and the `wc-lake` CLI. The extension
-defaults to PostgreSQL 18. Build with the matching PostgreSQL headers and cargo-pgrx.
-[Extension installation](https://github.com/f1b0-gh/pg_wildcard/blob/v0.2.3/pg_wildcard/README.md) ·
-[0.2.3 SQL API](https://github.com/f1b0-gh/pg_wildcard/blob/v0.2.3/docs/sql-api.md) ·
-[0.2.3 library integration](https://github.com/f1b0-gh/pg_wildcard/blob/v0.2.3/libwildcard/INTEGRATION.md)
+Version 0.2.4 enables the Quickwit planner by default. For the matcher alone,
+set `default-features = false`. Add `antalya` for ClickHouse SQL, `puffin` for
+indexes or `cold` for Parquet and the `wc-lake` CLI.
+
+[Extension installation and upgrades](pg_wildcard/README.md) ·
+[SQL API](docs/sql-api.md) · [Rust integration](libwildcard/INTEGRATION.md)
 
 ## Measured performance
 
@@ -80,7 +80,7 @@ delivery and use a separate dataset from the engine trials.
 [PostgreSQL cursor and storage costs](docs/performance.md#postgresql-19) ·
 [Benchmark protocol](tests/benchmarks/README.md#matched-hot-log-protocol)
 
-## Documentation for the 0.2.4 source checkout
+## Documentation for 0.2.4
 
 [Architecture](ARCHITECTURE.md) · [Build and backend selection](docs/build.md) · [SQL API](docs/sql-api.md) · [FDW](docs/fdw.md) ·
 [Iceberg](docs/lake.md) · [Operations](docs/operations.md) · [Testing](docs/testing.md)

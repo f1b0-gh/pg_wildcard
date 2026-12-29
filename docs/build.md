@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Build and installation
 
-This guide builds the 0.2.4 repository checkout. For the installable 0.2.3 release, use the [tagged build instructions](https://github.com/f1b0-gh/pg_wildcard/blob/v0.2.3/docs/build.md) and [registry checksums](releases.md).
+This guide covers the 0.2.4 checkout and [crates.io packages](releases.md). For 0.2.3, use the [tagged build instructions](https://github.com/f1b0-gh/pg_wildcard/blob/v0.2.3/docs/build.md).
 
 ## Requirements
 

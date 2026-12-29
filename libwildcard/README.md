@@ -5,17 +5,24 @@ Matching, query generation and lake indexes for security strings. This Apache-2.
 Rust package is the canonical implementation used by pg_wildcard. It builds on
 its own, without PostgreSQL, a network client or sibling source checkouts.
 
-**GitHub checkout 0.2.4** enables Quickwit by default. See the [source feature
-matrix](SOURCE.md) for backend selection and build commands.
+## Install
 
-## Published 0.2.3 features
+```toml
+[dependencies]
+libwildcard = "=0.2.4"
+```
 
 | Feature | Modules | Purpose |
 |---|---|---|
-| Default | `core` | Byte-oriented views, wildcard/LIKE/RE2 matching, gram plans and indicators |
-| `hot` | `core`, `antalya` | ClickHouse/Antalya predicates, view/index DDL, sweeps and watchlists |
+| `--no-default-features` | `core` | Byte-oriented views, wildcard/LIKE/RE2 matching, gram plans and indicators |
+| `quickwit` (default) | `core`, `quickwit`, `hot` | Raw wildcard and byte-gram Quickwit candidates with exact verification |
+| `antalya` (alias `hot`) | `core`, `antalya`, `hot` | ClickHouse/Antalya predicates, view/index DDL, sweeps and watchlists |
 | `puffin` | `core`, `puffin` | Puffin codecs and file, row-group, identity and segment indexes |
-| `cold` | All modules | Parquet indexing/refresh and the `wc-lake` CLI |
+| `lake` | `core`, `puffin`, `lake` | Backend-independent Parquet indexing and verified selective hydration |
+| `cold` | `core`, `puffin`, `lake`, `antalya` | Parquet indexing/refresh and the `wc-lake` CLI |
+
+Cargo features are additive. Use `default-features = false` when selecting an
+Antalya-only or lake-only profile.
 
 ```rust
 use libwildcard::core::{Matcher, View};
@@ -59,11 +66,7 @@ Wildcard indexes occupy their own Puffin files, separate from deletion vectors
 or other statistics. The execution engine applies Iceberg deletes. Indexing and
 query planning do not execute SQL, manage a server or establish permissions.
 
-The [single performance table](https://github.com/f1b0-gh/pg_wildcard/blob/v0.2.3/README.md#measured-performance)
-compares native Antalya, antalya-rs, PostgreSQL and Elasticsearch sweeps with
-shared-host measurement limits and exact-result checks.
-
-## Build the published 0.2.3 archive
+## Build from the 0.2.4 archive
 
 Rust 1.99.1 is pinned for this package. Its lockfile resolves Arrow/Parquet to
 59.3.3. Run these commands from this directory:
@@ -73,12 +76,11 @@ cargo test --locked
 cargo test --locked --all-features
 cargo fmt --all -- --check
 cargo clippy --locked --all-features --all-targets -- -D warnings
-cargo package --locked --all-features
-cargo build --locked --features cold --bin wc-lake
+cargo build --locked --no-default-features --features cold --bin wc-lake
 ```
 
-Use `libwildcard = "0.2.3"` from crates.io, or build its self-contained source
-package. See [0.2.3 consumer integration](https://github.com/f1b0-gh/pg_wildcard/blob/v0.2.3/libwildcard/INTEGRATION.md) and [0.2.3 tests](https://github.com/f1b0-gh/pg_wildcard/blob/v0.2.3/libwildcard/tests/README.md).
+See the [integration examples](https://github.com/f1b0-gh/pg_wildcard/blob/main/libwildcard/INTEGRATION.md)
+and [test guide](https://github.com/f1b0-gh/pg_wildcard/blob/edebb80e9e9a4327966e0c09a73cec03a36819a7/libwildcard/tests/README.md).
 
 ## Optional hot-storage helpers
 
@@ -99,7 +101,7 @@ cargo run --locked --features hot --example print_ddl -- --selective-layout
 
 See [LICENSE](LICENSE) and [NOTICE](NOTICE) for redistribution terms.
 
-## Development benchmarks
+## Hot backend measurements
 
 The table gives median milliseconds to the first eight verified matches and
 to all matches. The first three rows use one warmed client and 98,304 NASA
@@ -116,4 +118,4 @@ remaining work at cursor close. See the [measurement protocol](https://github.co
 | PG19, ID range, `*HTTP*` (319) | **9.6** / 33.8 | 28.1 / **29.7** | — | — |
 <!-- backend-comparison:end -->
 
-[0.2.3 archive checksum](https://crates.io/api/v1/crates/libwildcard/0.2.3) · [0.2.4 source-checkout guide](SOURCE.md)
+[0.2.4 archive checksum](https://crates.io/api/v1/crates/libwildcard/0.2.4)

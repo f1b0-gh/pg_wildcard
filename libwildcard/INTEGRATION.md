@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Consumer integration
 
-The 0.2.4 source workspace selects the Quickwit planner by default.
+`libwildcard` 0.2.4 selects the Quickwit planner by default.
 
 ```toml
 [dependencies]
-libwildcard = { path = "path/to/libwildcard" }
+libwildcard = "=0.2.4"
 ```
 
 Use `libwildcard::hot::plan_raw_wildcard` to obtain the candidate predicate and an exact matcher. The `quickwit` feature links the shared core and the Quickwit planner. The `antalya` feature links the shared core and the Antalya SQL generator. Each builds independently of the database clients. For Antalya alone, set `default-features = false, features = ["antalya"]`. For the matcher alone, set `default-features = false`.
