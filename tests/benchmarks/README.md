@@ -37,6 +37,25 @@ Git; their raw evidence is available in checksummed release assets.
 Evidence for the current requalification has not been uploaded. Detailed
 experiments and private engine state belong in `.local/`.
 
+## Local pg_trgm baseline
+
+Run [pg_trgm.sql](pg_trgm.sql) from the repository root against a disposable
+PostgreSQL database with permission to install `pg_trgm`. Allow room for
+ten million synthetic messages, their primary key, a GIN index and temporary
+files. The session drops the temporary relations on exit. The extension stays
+in the database.
+
+```sh
+psql -X -d benchmark -f tests/benchmarks/pg_trgm.sql
+PGOPTIONS='-c temp_buffers=2GB' psql -X -d benchmark -f tests/benchmarks/pg_trgm.sql
+```
+
+Check for zero membership mismatches, the same actual row counts on both
+paths and a bitmap scan on `message_trgm` when enabled. Each pattern runs once
+per path for warmup (round 0). Take the median of execution times for rounds
+1–5. The planner can still choose a sequential scan when bitmap scans are
+enabled, so inspect the plans. [Recorded measurements](../../docs/performance.md#local-postgresql-trigrams)
+
 ## Matched hot-log protocol
 
 The compact-index four-engine cohort used the first 98,304 July 1995 NASA

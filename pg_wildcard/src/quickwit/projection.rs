@@ -14,7 +14,8 @@ pub(super) fn read(
 ) -> VecDeque<(i64, String)> {
     Spi::connect(|_| {
         let mut types: Vec<_> = params.iter().map(|p| p.oid()).collect();
-        let data: Vec<_> = params
+        // SPI accepts a const values pointer starting in PostgreSQL 19.
+        let mut data: Vec<_> = params
             .iter()
             .map(|p| {
                 p.datum()
@@ -34,7 +35,7 @@ pub(super) fn read(
                 statement.as_ptr(),
                 params.len() as i32,
                 types.as_mut_ptr(),
-                data.as_ptr(),
+                data.as_mut_ptr(),
                 nulls.as_ptr(),
                 true,
                 limit as libc::c_long,

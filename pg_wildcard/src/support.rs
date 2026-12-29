@@ -54,11 +54,12 @@ unsafe fn const_str(n: *mut pg_sys::Node) -> Option<String> {
     }
 }
 
-unsafe fn text_const(s: &str) -> *mut pg_sys::Node {
+unsafe fn text_const(s: &str) -> Option<*mut pg_sys::Node> {
+    let c = CString::new(s).ok()?;
+    // SAFETY: cstring_to_text copies the terminated value into the planner context.
     unsafe {
-        let c = CString::new(s.replace('\0', "")).unwrap();
         let datum = pg_sys::Datum::from(pg_sys::cstring_to_text(c.as_ptr()));
-        pg_sys::makeConst(
+        Some(pg_sys::makeConst(
             pg_sys::TEXTOID,
             -1,
             pg_sys::DEFAULT_COLLATION_OID,
@@ -66,7 +67,7 @@ unsafe fn text_const(s: &str) -> *mut pg_sys::Node {
             datum,
             false,
             false,
-        ) as *mut pg_sys::Node
+        ) as *mut pg_sys::Node)
     }
 }
 
@@ -201,13 +202,13 @@ unsafe fn simplify(req: *mut pg_sys::SupportRequestSimplify) -> Option<*mut pg_s
         match kind {
             Kind::Wildcard | Kind::Like => {
                 let pieces = verify::pieces_for_checked(kind, pattern.as_bytes(), view).ok()?;
-                let like = libwildcard::antalya::like_pattern(&pieces);
+                let like = libwildcard::core::pattern::like_pattern(&pieces);
                 let op = pg_sys::make_opclause(
                     pg_sys::Oid::from(TEXT_LIKE_OP),
                     pg_sys::BOOLOID,
                     false,
                     target as *mut pg_sys::Expr,
-                    text_const(&like) as *mut pg_sys::Expr,
+                    text_const(&like)? as *mut pg_sys::Expr,
                     pg_sys::InvalidOid,
                     pg_sys::DEFAULT_COLLATION_OID,
                 );
@@ -226,7 +227,7 @@ unsafe fn simplify(req: *mut pg_sys::SupportRequestSimplify) -> Option<*mut pg_s
                 };
                 let mut a = PgList::<pg_sys::Node>::new();
                 a.push(target);
-                a.push(text_const(&p));
+                a.push(text_const(&p)?);
                 Some(pg_sys::makeFuncExpr(
                     oid,
                     pg_sys::BOOLOID,

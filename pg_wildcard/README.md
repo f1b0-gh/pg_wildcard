@@ -1,6 +1,11 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # pg_wildcard
 
+**GitHub checkout 0.2.4** defaults to PostgreSQL 19 with native Quickwit and REST.
+Use the [source installation guide](SOURCE.md) for that build or to keep Antalya enabled.
+
+## Published 0.2.3 extension
+
 PostgreSQL extension for wildcard security-string searches, indicator handling,
 ClickHouse/Antalya SQL generation, Arrow FDW scans and conservative lake pruning.
 The canonical matcher and query generator are provided by `libwildcard 0.2.3`;
@@ -14,7 +19,7 @@ Opt-in batching and staging run outside the FDW; the FDW does not parallelize
 queries automatically. See the [benchmark protocol](https://github.com/f1b0-gh/pg_wildcard/blob/v0.2.3/tests/benchmarks/README.md#current-requalification)
 for exact-result checks and shared-host measurement limits.
 
-## Build and install
+## Build and install the 0.2.3 archive
 
 This crate supplies extension source. It requires Rust 1.99.1, cargo-pgrx 0.19.4,
 PostgreSQL server headers, a C compiler, Clang/libclang and ICU headers. PostgreSQL 18.6 and 19.0 are

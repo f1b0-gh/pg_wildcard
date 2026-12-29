@@ -224,8 +224,8 @@ try:
     check(larger_batches['FDW remote rows']==131072 and larger_batches.get('Rows Removed by Filter',0)==0,'batch tuning retains exact local rechecks')
     check(larger_batches['FDW batches']<default_batches['FDW batches'],'larger server blocks reduce batch handoffs')
     check(larger_batches['FDW metrics complete'] is True,'larger batches retain terminal confirmation')
-    pg("ALTER FOREIGN TABLE opt_large OPTIONS (SET settings 'max_block_size=0')")
-    check('invalid FDW setting value' in pg(batch_query,failure=True),'zero block size is rejected before dispatch')
+    err = pg("ALTER FOREIGN TABLE opt_large OPTIONS (SET settings 'max_block_size=0')", failure=True)
+    check('invalid FDW setting value' in err, 'zero block size is rejected at ALTER time')
     pg("ALTER FOREIGN TABLE opt_large OPTIONS (DROP settings)")
     plans.extend([default_batches,larger_batches])
     # The automatic policy executes only confirmed, bounded EXPLAIN probes.

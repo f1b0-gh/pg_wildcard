@@ -5,6 +5,11 @@ Matching, query generation and lake indexes for security strings. This Apache-2.
 Rust package is the canonical implementation used by pg_wildcard. It builds on
 its own, without PostgreSQL, a network client or sibling source checkouts.
 
+**GitHub checkout 0.2.4** enables Quickwit by default. See the [source feature
+matrix](SOURCE.md) for backend selection and build commands.
+
+## Published 0.2.3 features
+
 | Feature | Modules | Purpose |
 |---|---|---|
 | Default | `core` | Byte-oriented views, wildcard/LIKE/RE2 matching, gram plans and indicators |
@@ -58,7 +63,7 @@ The [single performance table](https://github.com/f1b0-gh/pg_wildcard/blob/v0.2.
 compares native Antalya, antalya-rs, PostgreSQL and Elasticsearch sweeps with
 shared-host measurement limits and exact-result checks.
 
-## Build
+## Build the published 0.2.3 archive
 
 Rust 1.99.1 is pinned for this package. Its lockfile resolves Arrow/Parquet to
 59.3.3. Run these commands from this directory:
@@ -96,7 +101,10 @@ See [LICENSE](LICENSE) and [NOTICE](NOTICE) for redistribution terms.
 
 ## Development benchmarks
 
-The Quickwit comparison below uses the development checkout and its backend configuration. The published 0.2.3 library uses the feature set documented above.
+The table gives median milliseconds to the first eight verified matches and
+to all matches. The first three rows use one warmed client and 98,304 NASA
+logs. Only the last row uses a PostgreSQL cursor. First delivery excludes any
+remaining work at cursor close. See the [measurement protocol](https://github.com/f1b0-gh/pg_wildcard/blob/main/tests/benchmarks/README.md#matched-hot-log-protocol).
 
 <!-- backend-comparison:start -->
 | Workload | Quickwit | Antalya | Elasticsearch | Lucene |

@@ -41,62 +41,96 @@ use pgrx::{FromDatum, PgList, PgMemoryContexts};
 
 // ------------------------------------------------------------------ options
 
-/// Server, then user mapping, then table options (later ones win).
+fn candidate_columns(value: &str) -> Vec<&str> {
+    if value.len() > 4096 {
+        error!("wildcard_fdw: candidate_columns exceeds limit");
+    }
+    let columns: Vec<_> = value.split(',').map(str::trim).take(65).collect();
+    if columns.len() > 64
+        || columns
+            .iter()
+            .any(|name| name.contains('.') || libwildcard::antalya::ident(name).is_err())
+    {
+        error!("wildcard_fdw: invalid candidate_columns");
+    }
+    columns
+}
+
+fn validate_option(catalog: pg_sys::Oid, key: &str, value: &str) {
+    let valid = match (catalog, key) {
+        (pg_sys::ForeignServerRelationId, "url") => antalya_rs::Endpoint::parse(value).is_ok(),
+        (pg_sys::ForeignServerRelationId, "database") => !value.is_empty(),
+        (pg_sys::ForeignServerRelationId, "timeout_ms") => value
+            .parse::<u64>()
+            .is_ok_and(|n| (1..=300_000).contains(&n)),
+        (pg_sys::ForeignServerRelationId, "batch_bytes") => value
+            .parse::<usize>()
+            .is_ok_and(|n| (65536..=transport::MAX_BATCH_BYTES).contains(&n)),
+        (pg_sys::ForeignServerRelationId, "terminal_policy") => matches!(
+            value,
+            "flush_first" | "observe_first" | "observe_only" | "in_band"
+        ),
+        (pg_sys::ForeignTableRelationId | pg_sys::ForeignServerRelationId, "settings") => {
+            if let Err(reason) =
+                transport::make_query("SELECT 1", std::time::Duration::from_secs(60), Some(value))
+            {
+                error!("wildcard_fdw: {reason}");
+            }
+            true
+        }
+        (pg_sys::UserMappingRelationId, "bearer_token") => {
+            antalya_rs::Credentials::bearer(value).is_ok()
+        }
+        (pg_sys::UserMappingRelationId, "user" | "password") => error!(
+            "wildcard_fdw: legacy user/password mappings are unsupported; replace them with bearer_token"
+        ),
+        (pg_sys::ForeignTableRelationId, "table" | "lake_index" | "lake_known_table") => {
+            !value.is_empty()
+        }
+        (pg_sys::ForeignTableRelationId, "candidate_columns") => {
+            candidate_columns(value);
+            true
+        }
+        (pg_sys::ForeignTableRelationId, "materialized_views" | "candidate_prewhere") => matches!(
+            value.to_ascii_lowercase().as_str(),
+            "true" | "on" | "1" | "yes" | "false" | "off" | "0" | "no"
+        ),
+        (pg_sys::ForeignTableRelationId, "rows") => value
+            .parse::<f64>()
+            .is_ok_and(|n| n.is_finite() && n >= 0.0),
+        (pg_sys::ForeignTableRelationId, "candidate_mode") => matches!(value, "manual" | "auto"),
+        _ => error!("wildcard_fdw: unknown or misplaced option"),
+    };
+    if !valid {
+        error!("wildcard_fdw: invalid value for {key}");
+    }
+}
+
+#[pg_extern(sql = false)]
+fn wildcard_fdw_validator(options: pgrx::Array<'_, &str>, catalog: pg_sys::Oid) {
+    crate::fdw_common::validate_options(options, catalog, validate_option);
+}
+
+/// Validate old catalogs and aliases too. Later table settings override the server.
 unsafe fn options(relid: pg_sys::Oid) -> HashMap<String, String> {
+    // SAFETY: the planner supplies a foreign relation OID and PostgreSQL owns the option lists.
     unsafe {
-        let mut out = HashMap::new();
         let table = pg_sys::GetForeignTable(relid);
         let server = pg_sys::GetForeignServer((*table).serverid);
-        read_options((*server).options, &mut out);
-        if out.keys().any(|key| {
-            !matches!(
-                key.as_str(),
-                "url" | "database" | "settings" | "timeout_ms" | "terminal_policy" | "batch_bytes"
-            )
-        }) {
-            error!(
-                "wildcard_fdw: unsupported server option; authentication belongs in user mappings"
-            );
-        }
         let um = pg_sys::GetUserMapping(pg_sys::GetUserId(), (*table).serverid);
-        let mut mapping = HashMap::new();
-        read_options((*um).options, &mut mapping);
-        if mapping
-            .keys()
-            .any(|key| !matches!(key.as_str(), "bearer_token" | "user" | "password"))
-        {
-            error!("wildcard_fdw: unsupported user mapping option");
+        let mut out = HashMap::new();
+        for (catalog, list) in [
+            (pg_sys::ForeignServerRelationId, (*server).options),
+            (pg_sys::UserMappingRelationId, (*um).options),
+            (pg_sys::ForeignTableRelationId, (*table).options),
+        ] {
+            let mut opts = HashMap::new();
+            read_options(list, &mut opts);
+            for (key, value) in &opts {
+                validate_option(catalog, key, value);
+            }
+            out.extend(opts);
         }
-        out.extend(mapping);
-        let mut table_options = HashMap::new();
-        read_options((*table).options, &mut table_options);
-        if table_options.keys().any(|key| {
-            !matches!(
-                key.as_str(),
-                "table"
-                    | "materialized_views"
-                    | "lake_index"
-                    | "lake_known_table"
-                    | "rows"
-                    | "settings"
-                    | "candidate_columns"
-                    | "candidate_prewhere"
-                    | "candidate_mode"
-            )
-        }) {
-            error!(
-                "wildcard_fdw: unsupported table option; authentication belongs in user mappings"
-            );
-        }
-        if let Some(rows) = table_options.get("rows")
-            && rows
-                .parse::<f64>()
-                .ok()
-                .is_none_or(|n| !n.is_finite() || n < 0.0)
-        {
-            error!("wildcard_fdw: invalid rows estimate");
-        }
-        out.extend(table_options);
         out
     }
 }
@@ -202,7 +236,7 @@ unsafe fn like_call(
         } else if materialized {
             View::ALL
                 .into_iter()
-                .find(|v| col == format!("{index_column}_{}", v.name()))?
+                .find(|v| col == format!("{index_column}_{}", v.storage_name()))?
         } else {
             return None;
         };
@@ -403,6 +437,7 @@ unsafe extern "C-unwind" fn get_foreign_plan(
     outer_plan: *mut pg_sys::Plan,
 ) -> *mut pg_sys::ForeignScan {
     unsafe {
+        crate::fdw_common::warn_parameter_pattern(baserel, relid, false);
         let o = options(relid);
         let scanrelid = (*baserel).relid;
         let materialized = opt_bool(&o, "materialized_views");
@@ -447,17 +482,7 @@ unsafe extern "C-unwind" fn get_foreign_plan(
         };
         let mut candidates = Vec::new();
         if let Some(names) = o.get("candidate_columns") {
-            if names.len() > 4096 {
-                error!("wildcard_fdw: candidate_columns exceeds limit");
-            }
-            let names: Vec<_> = names.split(',').map(str::trim).collect();
-            if names.len() > 64
-                || names
-                    .iter()
-                    .any(|n| libwildcard::antalya::ident(n).is_err() || n.contains('.'))
-            {
-                error!("wildcard_fdw: invalid candidate_columns");
-            }
+            let names = candidate_columns(names);
             for &q in &quals {
                 let call = wc_call(q, relid, scanrelid).or_else(|| {
                     names
@@ -1081,11 +1106,7 @@ unsafe extern "C-unwind" fn explain_foreign_scan(
 
 // ------------------------------------------------------------------ handler
 
-#[pg_extern(sql = r#"
-CREATE FUNCTION wildcard_fdw_handler() RETURNS fdw_handler
-    STRICT LANGUAGE c AS 'MODULE_PATHNAME', '@FUNCTION_NAME@';
-CREATE FOREIGN DATA WRAPPER wildcard_fdw HANDLER wildcard_fdw_handler;
-"#)]
+#[pg_extern(sql = false)]
 fn wildcard_fdw_handler() -> PgBox<pg_sys::FdwRoutine> {
     // SAFETY: allocates a zeroed FdwRoutine node in the current memory context.
     let mut r = unsafe { PgBox::<pg_sys::FdwRoutine>::alloc_node(pg_sys::NodeTag::T_FdwRoutine) };

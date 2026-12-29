@@ -76,9 +76,24 @@ normalization apply to the indicator, never the stored telemetry.
 
 ```sql
 SELECT * FROM wc_indicator('hxxps://example[.]com/path');
+SELECT wc_regex('http://evil.com/a%20b', regex, false, view)
+FROM wc_indicator('http://evil.com/a%20b');  -- true
 ```
 
+URL indicators keep the encoded spelling in `value`. Their regex searches the
+once-decoded literal, with ASCII case folded and regex metacharacters escaped.
+If decoding produces invalid UTF-8, the regex searches the encoded spelling
+on the `lower` view. A host-only URL can include a trailing DNS dot and a
+numeric port. A longer hostname or user information such as
+`http://evil.com@other.example/` does not match `http://evil.com`.
+Paths match at a component or field boundary. A trailing slash selects the
+path prefix. Regenerate stored URL regexes when upgrading.
+
 ## ClickHouse SQL generation
+
+These functions require the `antalya` feature. See the [domain index upgrade
+notes](semantics.md#upgrading-domain-searches-in-the-024-checkout) before
+reusing materialized columns.
 
 ```text
 wc_ch_view_expr(col text, view text) → text
@@ -248,13 +263,14 @@ see [lake coverage](lake.md#coverage-and-snapshot-rules).
 
 ## Foreign wrapper and planner support
 
-The extension creates `wildcard_fdw`; its authentication, options, supported
-types and limits are documented in the [FDW reference](fdw.md).
+The default 0.2.4 build creates `quickwit_fdw`. The `antalya` feature creates
+`wildcard_fdw`. See the [FDW reference](fdw.md) for options and limits.
 
 `wc_rewrite_support(internal)` is a planner hook attached to `wc_match`,
-`wc_like` and `wc_regex`, not an application query function. It preserves
-extension predicates on `wildcard_fdw` tables. For other relations, compatible
-raw-view forms may become native LIKE or `re2match` calls. Regex rewrites use
+`wc_like` and `wc_regex` in both builds. It preserves extension predicates on
+both wrappers. For other relations, compatible constant raw-view forms may
+become native LIKE or `re2match` calls. Check `EXPLAIN` for `~~` and an
+eligible local `pg_trgm` index. Regex rewrites use
 only the matching function owned by the installed `re2` extension (pg_re2),
 resolved in its extension schema independently of `search_path`. Non-raw views
 keep their original calls: a similarly named foreign column does not prove

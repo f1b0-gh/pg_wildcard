@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::core::pattern::Piece;
+pub use crate::core::pattern::like_pattern;
 use thiserror::Error;
 mod adaptive;
 mod indexed_dispatch;
@@ -119,7 +119,7 @@ pub fn view_expr(col: &str, view: View) -> String {
         View::Lower => format!("lower({col})"),
         View::Decoded => format!("lower(decodeURLComponent({col}))"),
         View::WinPath => format!("lower(replaceAll({col}, {}, '/'))", quote("\\")),
-        View::RevDomain => {
+        View::RevDomain | View::LegacyRevDomain => {
             let reversed = "if(startsWith(h4, '['), h4, arrayStringConcat(arrayReverse(splitByChar('.', h4)), '.'))";
             let h4 = bind(
                 "h4",
@@ -139,11 +139,14 @@ pub fn view_expr(col: &str, view: View) -> String {
                 "if(multiSearchFirstPosition(rest, ['/', '?', '#']) > 0, substring(rest, 1, multiSearchFirstPosition(rest, ['/', '?', '#']) - 1), rest)",
                 &h1,
             );
+            let has_scheme = if view == View::RevDomain {
+                format!("match({col}, '^[A-Za-z][A-Za-z0-9+.-]*://')")
+            } else {
+                format!("position({col}, '://') > 0")
+            };
             bind(
                 "rest",
-                &format!(
-                    "if(position({col}, '://') > 0, substring({col}, position({col}, '://') + 3), {col})"
-                ),
+                &format!("if({has_scheme}, substring({col}, position({col}, '://') + 3), {col})"),
                 &auth,
             )
         }
@@ -171,7 +174,7 @@ impl ViewColumns {
         let mut v = Self::new(raw)?;
         for view in View::ALL.into_iter().filter(|v| *v != View::Raw) {
             v.materialized
-                .insert(view, format!("{raw}_{}", view.name()));
+                .insert(view, format!("{raw}_{}", view.storage_name()));
         }
         Ok(v)
     }
@@ -182,26 +185,6 @@ impl ViewColumns {
             .cloned()
             .unwrap_or_else(|| view_expr(&self.raw, view))
     }
-}
-
-/// ClickHouse `LIKE` pattern for pieces (canonical escaping).
-pub fn like_pattern(pieces: &[Piece]) -> String {
-    let mut s = String::new();
-    for p in pieces {
-        match p {
-            Piece::Lit(v) => {
-                for c in String::from_utf8_lossy(v).chars() {
-                    if matches!(c, '\\' | '%' | '_') {
-                        s.push('\\');
-                    }
-                    s.push(c);
-                }
-            }
-            Piece::AnyOne => s.push('_'),
-            Piece::AnyMany => s.push('%'),
-        }
-    }
-    s
 }
 
 /// Boolean ClickHouse expression: `value_expr` matches `pattern`.
@@ -259,7 +242,7 @@ pub fn view_columns_ddl(table: &str, col: &str, views: &[View]) -> Result<Vec<St
         let target = if v == View::Raw {
             col.clone()
         } else {
-            let name = format!("{col}_{}", v.name());
+            let name = format!("{col}_{}", v.storage_name());
             out.push(format!(
                 "ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {name} String MATERIALIZED {}",
                 view_expr(&col, v)

@@ -1,22 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Architecture
+# Storage layout and decoder limits
 
-pg_wildcard searches security strings while preserving the original bytes as
-evidence. Applications can keep indicators, watchlists, cases and search
-definitions in PostgreSQL; the extension provides matching/indicator helpers,
-SQL generation, lake index tables and foreign-table access. Consumers choose
-one hot backend for a deployment. The exact matcher and the optional cold
-source reader are shared.
-
-```text
-PostgreSQL 19 or Rust consumer
-  |
-  +-- libwildcard-core     canonical matching over original bytes
-  +-- Antalya profile     libwildcard-antalya -> ClickHouse / Antalya
-  +-- Quickwit profile    libwildcard-quickwit -> compact REST or optional native client
-  |
-  +-- lake profile        Parquet originals + Puffin file and row-group indexes
-```
+The [architecture overview](../ARCHITECTURE.md) traces a search through
+PostgreSQL and Quickwit. This reference covers Rust package boundaries,
+ClickHouse index layout and Puffin resource limits.
 
 ## Package boundary
 
@@ -34,7 +21,8 @@ add the following modules:
 | `cold` | Parquet index construction and the `wc-lake` binary; includes `hot` and `puffin` |
 
 The default build includes the Quickwit planner. Disabling default features
-selects the matcher alone. Database clients live outside the facade. The outer workspace contains the pgrx extension and
+selects the matcher alone. Database clients live outside the facade.
+The outer workspace contains the pgrx extension and
 `wildcard-core`, `wildcard-ch`, `wildcard-puffin` and `wildcard-lake` compatibility
 crates. Those crates re-export the canonical library types, are not publication
 targets, and do not maintain separate implementations. The legacy `wc-lake`
@@ -42,9 +30,10 @@ target uses the canonical library's CLI source.
 
 ## Query contract
 
-A pattern, language and view produce an exact Rust matcher, a conservative
-trigram plan, and an equivalent native SQL predicate. ClickHouse is the semantic
-reference. Differential tests compare the implementations; see
+A pattern, language and view produce an exact Rust matcher and a conservative
+trigram plan. The optional Antalya backend can generate an equivalent native
+SQL predicate. ClickHouse is the semantic reference. Differential tests compare
+the implementations. See
 [matching semantics](semantics.md) and [testing](testing.md).
 
 Trigram plans are necessary conditions: they may retain extra candidates but
@@ -62,9 +51,10 @@ evidence. Indicator normalization applies to the indicator being searched for.
 `wc_ch_view_columns_ddl` generates materialized view columns and native
 `text(tokenizer = 'ngrams')` indexes, including index materialization statements.
 `materialized=true` makes generated predicates target the conventional
-`<column>_<view>` columns. The raw view uses the original column. A transformed
-expression does not automatically benefit from an index on the raw column;
-inspect native `EXPLAIN indexes=1` for the actual query.
+`<column>_<view>` columns. The raw view uses the original column. The
+corrected host transform uses [`<column>_revdomain_v2`](semantics.md#upgrading-domain-searches-in-the-024-checkout).
+An index on the raw column may offer no benefit for a transformed expression.
+Inspect native `EXPLAIN indexes=1` for the actual query.
 
 `libwildcard::antalya::MergeTreeSearchLayout::Selective` provides an optional
 CREATE TABLE settings fragment:
@@ -139,7 +129,9 @@ callers supplying their own aggregate admission policy. See
 
 ## PostgreSQL access
 
-The scan-only [wildcard_fdw](fdw.md) generates exact search predicates and uses
+The default [Quickwit wrapper](fdw.md#postgresql-quickwit-candidate-scans)
+reads candidate IDs from Quickwit and originals from PostgreSQL.
+The optional [wildcard_fdw](fdw.md) generates exact search predicates and uses
 the shared Antalya client with Arrow transport. It retains local checks of every
 qual. Joins and aggregates remain PostgreSQL operations; pg_clickhouse can serve
 general analytics separately.

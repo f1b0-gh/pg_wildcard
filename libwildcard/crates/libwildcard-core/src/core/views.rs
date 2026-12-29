@@ -19,11 +19,14 @@ pub enum View {
     Lower = 1,
     /// Percent-decoded, then ASCII lower-case. Catches `%2e%2e%2f`-style evasion.
     Decoded = 2,
-    /// Host (from a URL or bare domain), lower-cased, trailing dot removed,
-    /// labels reversed: `a.evil.com` -> `com.evil.a`. Makes `*.evil.com` a prefix.
-    RevDomain = 3,
+    /// Old indexes used the first :// anywhere, even in a query parameter.
+    #[doc(hidden)]
+    LegacyRevDomain = 3,
     /// Windows search representation: ASCII lower-case and backslashes to slashes.
     WinPath = 4,
+    /// Host from a URL or bare domain, lower-cased with labels reversed.
+    /// A distinct gram namespace prevents pruning from the old host transform.
+    RevDomain = 5,
 }
 
 impl View {
@@ -31,8 +34,18 @@ impl View {
         View::Raw,
         View::Lower,
         View::Decoded,
-        View::RevDomain,
         View::WinPath,
+        View::RevDomain,
+    ];
+
+    /// Persisted discriminants, including views retired from new indexes.
+    pub const STORED: [View; 6] = [
+        View::Raw,
+        View::Lower,
+        View::Decoded,
+        View::LegacyRevDomain,
+        View::WinPath,
+        View::RevDomain,
     ];
 
     pub fn apply(self, v: &[u8]) -> Cow<'_, [u8]> {
@@ -45,6 +58,7 @@ impl View {
                 Cow::Owned(decoded)
             }
             View::RevDomain => Cow::Owned(reverse_domain(v)),
+            View::LegacyRevDomain => Cow::Owned(reverse_host(authority_host(skip_scheme(v, true)))),
             View::WinPath => Cow::Owned(
                 v.iter()
                     .map(|b| {
@@ -82,12 +96,21 @@ impl View {
             View::Lower => "lower",
             View::Decoded => "decoded",
             View::RevDomain => "revdomain",
+            View::LegacyRevDomain => "revdomain_v1",
             View::WinPath => "winpath",
         }
     }
 
+    /// Name used for persisted columns and exported coverage metadata.
+    pub fn storage_name(self) -> &'static str {
+        match self {
+            Self::RevDomain => "revdomain_v2",
+            _ => self.name(),
+        }
+    }
+
     pub fn from_u8(b: u8) -> Option<View> {
-        View::ALL.get(b as usize).copied()
+        View::STORED.get(b as usize).copied()
     }
 }
 
@@ -139,13 +162,29 @@ pub fn percent_decode(v: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Extract the host from a URL (`scheme://[userinfo@]host[:port]/...`), or
-/// return the whole value when it has no scheme. IPv6 literals keep brackets.
-pub fn extract_host(v: &[u8]) -> &[u8] {
-    let rest = match find(v, b"://") {
-        Some(i) => &v[i + 3..],
-        None => v,
+fn skip_scheme(v: &[u8], legacy: bool) -> &[u8] {
+    let Some(i) = v.windows(3).position(|w| w == b"://") else {
+        return v;
     };
+    if legacy
+        || (i > 0
+            && v[0].is_ascii_alphabetic()
+            && v[..i]
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.')))
+    {
+        &v[i + 3..]
+    } else {
+        v
+    }
+}
+
+/// Extract the outer host from a URL or bare authority. IPv6 keeps brackets.
+pub fn extract_host(v: &[u8]) -> &[u8] {
+    authority_host(skip_scheme(v, false))
+}
+
+fn authority_host(rest: &[u8]) -> &[u8] {
     let end = rest
         .iter()
         .position(|&b| matches!(b, b'/' | b'?' | b'#'))
@@ -169,7 +208,11 @@ pub fn extract_host(v: &[u8]) -> &[u8] {
 
 /// `https://User@WWW.Evil.com.:8080/x` -> `com.evil.www`.
 pub fn reverse_domain(v: &[u8]) -> Vec<u8> {
-    let host = extract_host(v).to_ascii_lowercase();
+    reverse_host(extract_host(v))
+}
+
+fn reverse_host(host: &[u8]) -> Vec<u8> {
+    let host = host.to_ascii_lowercase();
     let host = host.strip_suffix(b".").unwrap_or(&host);
     if host.first() == Some(&b'[') {
         return host.to_vec(); // IPv6 literal: not a domain
@@ -182,10 +225,6 @@ pub fn reverse_domain(v: &[u8]) -> Vec<u8> {
         out.extend_from_slice(label);
     }
     out
-}
-
-fn find(h: &[u8], n: &[u8]) -> Option<usize> {
-    h.windows(n.len()).position(|w| w == n)
 }
 
 #[cfg(test)]
@@ -217,6 +256,12 @@ mod tests {
         assert_eq!(extract_host(b"evil.com"), b"evil.com");
         assert_eq!(extract_host(b"http://[::1]:80/"), b"[::1]");
         assert_eq!(extract_host(b"evil.com/path"), b"evil.com");
+        assert_eq!(
+            extract_host(b"evil.com/r?u=https://google.com"),
+            b"evil.com"
+        );
+        assert_eq!(extract_host(b"evil.com:80#https://google.com"), b"evil.com");
+        assert_eq!(extract_host(b"git+ssh://me@evil.com:22/x"), b"evil.com");
         assert_eq!(extract_host(b"host:notaport"), b"host:notaport");
     }
 

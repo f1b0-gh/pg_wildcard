@@ -229,16 +229,15 @@ For branch protection, require these exact automatic check names:
 - `Format, policy, Clippy and package`
 - `ClickHouse parity and Iceberg lake`
 - `Companion transport and FDW`
+- `extension (18)`
+- `extension (19)`
 
-Do not require the manual PostgreSQL job as an automatic pull-request check;
-it is only created when its qualification workflow is dispatched.
-
-The manual [PostgreSQL qualification workflow](../.github/workflows/postgres.yml)
-runs the extension and FDW integration tests on PostgreSQL 14–19. Its PostgreSQL
-18 and 19 lanes require 18.6 and 19.0 respectively, and fail if the package
-source no longer provides them; 14–17 lanes use available minor releases as compatibility checks. These manual
-runs are additional evidence, not part of the automatic CI result. Native Docker
-fixtures and real DNS-stall tests remain separate qualification work.
+The [PostgreSQL workflow](../.github/workflows/postgres.yml) runs on every
+pull request. Both 18.6 and 19.0 run strict extension Clippy and pgrx tests
+for Quickwit and Antalya, compile the REST profile and run the Antalya FDW
+against chDB. The jobs fail if the pinned packages are unavailable. Manual
+dispatch also runs Antalya compatibility checks on 14–17 with available minor
+releases. Native Docker fixtures and DNS-stall tests remain separate.
 
 Actions are pinned by commit, Rust is pinned to 1.99.1, and the Python interpreter
 is 3.12. [Python test engines](../.github/requirements.txt) have exact direct

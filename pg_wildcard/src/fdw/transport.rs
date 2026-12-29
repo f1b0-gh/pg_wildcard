@@ -305,7 +305,11 @@ fn check_deadline(deadline: tokio::time::Instant) -> Result<(), antalya_rs::Erro
         Ok(())
     }
 }
-fn make_query(sql: &str, timeout: Duration, settings: Option<&str>) -> Result<Query, &'static str> {
+pub(super) fn make_query(
+    sql: &str,
+    timeout: Duration,
+    settings: Option<&str>,
+) -> Result<Query, &'static str> {
     // The local scan can be interrupted before its one control attempt
     // completes. Bound each independent server request even if the backend dies.
     let mut server_limit = timeout
