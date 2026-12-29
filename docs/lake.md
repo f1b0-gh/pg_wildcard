@@ -185,7 +185,9 @@ check. Retain the files and index coverage needed by hunts on older snapshots.
 
 The file-level blob type is `wildcard-ngram-v1`. It contains a `WCNG` header,
 version 1, view bitmask, file paths/counts/flags and delta-encoded gram postings.
-View IDs remain `raw=0`, `lower=1`, `decoded=2`, `revdomain=3`, `winpath=4`.
+View IDs are `raw=0`, `lower=1`, `decoded=2`, `winpath=4`, `revdomain=5`.
+ID 3 identifies the [previous domain transform](semantics.md#upgrading-domain-searches-in-the-024-checkout).
+Upgrade readers before publishing sidecars that include ID 5.
 The `has_unindexed` file flag preserves candidates whose values exceed the
 indexing budget; a view absent from the index keeps all indexed files.
 

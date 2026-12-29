@@ -7,6 +7,20 @@ use pgrx::{PgList, pg_sys};
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 
+/// PostgreSQL passes the complete post-DDL option set as key=value text.
+pub(super) fn validate_options(
+    options: pgrx::Array<'_, &str>,
+    catalog: pg_sys::Oid,
+    check: fn(pg_sys::Oid, &str, &str),
+) {
+    for entry in options.iter() {
+        let Some((key, value)) = entry.and_then(|s| s.split_once('=')) else {
+            error!("pg_wildcard: malformed foreign option");
+        };
+        check(catalog, key, value);
+    }
+}
+
 pub(super) unsafe fn read_options(list: *mut pg_sys::List, out: &mut HashMap<String, String>) {
     unsafe {
         for de in PgList::<pg_sys::DefElem>::from_pg(list).iter_ptr() {
@@ -78,12 +92,13 @@ pub(crate) struct WcCall {
     pub view: View,
 }
 
-/// Recognise `wc_match(col, 'p', 'view')`, `wc_like(...)`, `wc_regex(col, 'p', ci, 'view')`.
-pub(super) unsafe fn wc_call(
+/// Only inspect extension-owned matchers on a column from this scan.
+unsafe fn matcher_args(
     n: *mut pg_sys::Node,
     relid: pg_sys::Oid,
     scanrelid: u32,
-) -> Option<WcCall> {
+) -> Option<(String, String, Vec<*mut pg_sys::Node>)> {
+    // SAFETY: planner clauses and function argument lists live through planning.
     unsafe {
         if n.is_null() || (*n).type_ != pg_sys::NodeTag::T_FuncExpr {
             return None;
@@ -101,7 +116,64 @@ pub(super) unsafe fn wc_call(
         let args: Vec<*mut pg_sys::Node> = PgList::<pg_sys::Node>::from_pg((*f).args)
             .iter_ptr()
             .collect();
-        let column = var_column(*args.first()?, relid, scanrelid)?;
+        if !matches!(
+            (name.as_str(), args.len()),
+            ("wc_match" | "wc_like", 3) | ("wc_regex", 4)
+        ) {
+            return None;
+        }
+        let column = var_column(args[0], relid, scanrelid)?;
+        Some((column, name, args))
+    }
+}
+
+/// Warn once per planned scan. A Param cannot safely become a literal in a
+/// cached foreign plan, even if its value is available for this execution.
+pub(super) unsafe fn warn_parameter_pattern(
+    rel: *mut pg_sys::RelOptInfo,
+    oid: pg_sys::Oid,
+    quickwit: bool,
+) {
+    // SAFETY: GetForeignPlan supplies live RestrictInfo nodes for this relation.
+    unsafe {
+        for r in PgList::<pg_sys::RestrictInfo>::from_pg((*rel).baserestrictinfo).iter_ptr() {
+            let Some((col, name, args)) = matcher_args((*r).clause.cast(), oid, (*rel).relid)
+            else {
+                continue;
+            };
+            let pattern = strip_relabel(args[1]);
+            if pattern.is_null() || (*pattern).type_ != pg_sys::NodeTag::T_Param {
+                continue;
+            }
+            if quickwit {
+                if name != "wc_match"
+                    || col != "message"
+                    || !raw_const_text(args[2]).is_some_and(|(v, _)| v.eq_ignore_ascii_case("raw"))
+                {
+                    continue;
+                }
+                warning!(
+                    "quickwit_fdw: parameterized pattern stays local and may scan all originals. Consider SET LOCAL plan_cache_mode = force_custom_plan"
+                );
+            } else {
+                warning!(
+                    "wildcard_fdw: parameterized pattern stays local and may exceed remote result limits. Consider SET LOCAL plan_cache_mode = force_custom_plan"
+                );
+            }
+            break;
+        }
+    }
+}
+
+/// Recognise `wc_match(col, 'p', 'view')`, `wc_like(...)`, `wc_regex(col, 'p', ci, 'view')`.
+pub(super) unsafe fn wc_call(
+    n: *mut pg_sys::Node,
+    relid: pg_sys::Oid,
+    scanrelid: u32,
+) -> Option<WcCall> {
+    // SAFETY: matcher_args checks the function identity, arity and scanned Var.
+    unsafe {
+        let (column, name, args) = matcher_args(n, relid, scanrelid)?;
         let (pattern, _) = raw_const_text(*args.get(1)?)?;
         let (kind, view_arg) = match (name.as_str(), args.len()) {
             ("wc_match", 3) => (Kind::Wildcard, 2),

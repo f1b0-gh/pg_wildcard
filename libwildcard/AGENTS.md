@@ -12,6 +12,14 @@ Keep documentation in English and preserve license notices.
 Use [skills-dev](https://github.com/f1b0-gh/skills-dev) for relevant work:
 `skills/rust-discipline/SKILL.md` for Rust policy, `skills/rust-skills/` for
 selected Rust references, and `skills/clickhouse-sql/SKILL.md` for ClickHouse.
-Read these in the shared repository or an installed copy; project contracts,
-dependency constraints and validation commands take precedence over examples.
+Prefer `../skills-dev` relative to the pg_wildcard repository root, then an installed copy.
+Project contracts, dependency constraints and validation commands take precedence over examples.
 Keep maintained instructions and documentation in English.
+
+## Antislop
+
+Before completing code changes, run the pinned Antislop tool and policy from
+`~/codex/lo` (`scripts/check-antislop.py` and `config/antislop.json`).
+Scan the changed source and tests; adapt file selection to this repository.
+Review findings in context, fix relevant issues, and explain false positives.
+Report an unavailable tool or an unfinished scan instead of claiming a pass.

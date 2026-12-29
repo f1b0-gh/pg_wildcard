@@ -30,6 +30,33 @@ fn checked<T>(value: transport::Result<T>) -> T {
     value.unwrap_or_else(|e| error!("quickwit_fdw: {e}"))
 }
 
+#[pg_extern(sql = false)]
+fn quickwit_fdw_validator(options: pgrx::Array<'_, &str>, catalog: pg_sys::Oid) {
+    crate::fdw_common::validate_options(options, catalog, |catalog, key, value| {
+        let valid = match (catalog, key) {
+            (pg_sys::ForeignServerRelationId, "url") => transport::origin(value).is_ok(),
+            #[cfg(feature = "quickwit-native")]
+            (pg_sys::ForeignServerRelationId, "grpc_url") => transport::origin(value).is_ok(),
+            (pg_sys::UserMappingRelationId, "bearer_token") => !value.is_empty(),
+            #[cfg(feature = "quickwit-native")]
+            (pg_sys::UserMappingRelationId, "leaf_bearer_token") => !value.is_empty(),
+            (pg_sys::ForeignTableRelationId, "generation") => (1..=200).contains(&value.len()),
+            (pg_sys::ForeignTableRelationId, "index_id") => transport::valid_index(value),
+            (pg_sys::ForeignTableRelationId, "transport") => {
+                matches!(value, "compact" | "hits")
+                    || (cfg!(feature = "quickwit-native") && value == "leaf")
+            }
+            (pg_sys::ForeignTableRelationId, "page_size") => value
+                .parse::<usize>()
+                .is_ok_and(|n| (1..=1024).contains(&n)),
+            _ => error!("quickwit_fdw: unknown or misplaced option"),
+        };
+        if !valid {
+            error!("quickwit_fdw: invalid value for {key}");
+        }
+    });
+}
+
 struct Config {
     generation: String,
     index: String,
@@ -267,6 +294,7 @@ unsafe extern "C-unwind" fn plan(
 ) -> *mut pg_sys::ForeignScan {
     // SAFETY: RestrictInfo, tlists and private plan nodes belong to the active planner context.
     unsafe {
+        crate::fdw_common::warn_parameter_pattern(rel, oid, true);
         let relid = (*rel).relid;
         let mut private = PgList::<pg_sys::Node>::new();
         let mut scope = Scope::FULL;

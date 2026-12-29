@@ -487,10 +487,25 @@ def run(args):
                         "PREPARE qw_dynamic(text) AS SELECT occurrence_id FROM {} WHERE wc_match(message,$1,'raw') ORDER BY occurrence_id"
                     ).format(table)
                 )
+                warnings = []
+
+                def capture_warning(diag):
+                    if diag.severity_nonlocalized == "WARNING":
+                        warnings.append(diag.message_primary)
+
+                db.add_notice_handler(capture_warning)
+                try:
+                    for pattern in PATTERNS:
+                        execute = sql.SQL("EXECUTE qw_dynamic({})").format(sql.Literal(pattern))
+                        check(
+                            [r[0] for r in db.execute(execute)] == ids[pattern],
+                            "generic parameter mismatch",
+                        )
+                finally:
+                    db.remove_notice_handler(capture_warning)
                 check(
-                    [r[0] for r in db.execute("EXECUTE qw_dynamic('net-*')")]
-                    == ids[PATTERNS[0]],
-                    "generic parameter mismatch",
+                    sum("parameterized pattern stays local" in w for w in warnings) == 1,
+                    "expected one local-scan warning for the cached plan",
                 )
                 db.execute("DEALLOCATE qw_dynamic")
                 db.execute("RESET plan_cache_mode")

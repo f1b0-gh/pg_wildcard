@@ -72,23 +72,34 @@ pub(super) struct Remote {
     pub requests: Cell<u64>,
 }
 
+pub(super) fn origin(url: &str) -> Result<Url> {
+    let url = Url::parse(url).map_err(|_| "invalid server URL")?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.path() != "/"
+    {
+        return Err("invalid server URL");
+    }
+    Ok(url)
+}
+
+pub(super) fn valid_index(index: &str) -> bool {
+    !index.is_empty()
+        && index.len() <= 200
+        && index
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}
+
 impl Remote {
     pub fn new(url: &str, index: &str, token: Option<String>) -> Result<Self> {
-        let url = Url::parse(url).map_err(|_| "invalid server URL")?;
-        if !matches!(url.scheme(), "http" | "https")
-            || url.host().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || url.path() != "/"
-            || index.is_empty()
-            || index.len() > 200
-            || !index
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-        {
-            return Err("invalid server URL or index");
+        let url = origin(url)?;
+        if !valid_index(index) {
+            return Err("invalid index");
         }
         let session = Session::for_url(&url)?;
         Ok(Self {
@@ -170,16 +181,8 @@ impl Remote {
     #[cfg(feature = "quickwit-native")]
     pub fn channel(&self, url: &str, has_credentials: bool) -> Result<tonic::transport::Channel> {
         use tonic::transport::{ClientTlsConfig, Endpoint};
-        let url = Url::parse(url).map_err(|_| "invalid LeafSearch URL")?;
-        if !matches!(url.scheme(), "http" | "https")
-            || url.host().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || url.path() != "/"
-            || (has_credentials && url.scheme() != "https")
-        {
+        let url = origin(url).map_err(|_| "invalid LeafSearch URL")?;
+        if has_credentials && url.scheme() != "https" {
             return Err("invalid LeafSearch URL or insecure credential transport");
         }
         let mut cache = self.session.channel.borrow_mut();

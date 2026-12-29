@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 name: PostgreSQL qualification
 on:
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -28,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pg: [14, 15, 16, 17, 18, 19]
+        pg: ${{ fromJSON(github.event_name == 'pull_request' && '[18,19]' || '[14,15,16,17,18,19]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: pg_wildcard, persist-credentials: false }
@@ -59,17 +60,24 @@ jobs:
           else
             sudo apt-get install -y postgresql-${{ matrix.pg }} postgresql-server-dev-${{ matrix.pg }}
           fi
-          sudo chmod a+rwx "$(/usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config --pkglibdir)" "$(/usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config --sharedir)/extension"
+          sudo chown "$USER" "$(/usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config --pkglibdir)" "$(/usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config --sharedir)/extension"
       - run: cargo install --registry crates-io cargo-pgrx --version 0.19.4 --locked
       - run: cargo pgrx init --pg${{ matrix.pg }} /usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config
-      - name: Check the default extension build on PostgreSQL 19
-        if: matrix.pg == 19
+      - name: Check Quickwit and lint both extension profiles
+        if: matrix.pg >= 18
         env:
-          PGRX_PG_CONFIG_PATH: /usr/lib/postgresql/19/bin/pg_config
+          PGRX_PG_CONFIG_PATH: /usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config
         run: |
-          cargo build --locked -p pg_wildcard --lib
-          cargo build --locked -p pg_wildcard --lib --no-default-features --features pg19,quickwit
-          cargo pgrx test pg19 -p pg_wildcard --cargo=--locked
+          pg=pg${{ matrix.pg }}
+          for backend in quickwit-native antalya; do
+            cargo clippy --locked -p pg_wildcard --lib --no-deps --no-default-features --features "$pg,$backend" -- -D warnings
+          done
+          cargo build --locked -p pg_wildcard --lib --no-default-features --features "$pg,quickwit"
+          if [[ "$pg" == pg19 ]]; then
+            cargo pgrx test pg19 -p pg_wildcard --cargo=--locked
+          else
+            cargo pgrx test pg18 -p pg_wildcard --no-default-features --features pg18,quickwit-native --cargo=--locked
+          fi
       - run: cargo pgrx test pg${{ matrix.pg }} -p pg_wildcard --no-default-features --features pg${{ matrix.pg }},antalya --cargo=--locked
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }

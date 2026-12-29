@@ -66,7 +66,7 @@ try:
     base = ["https://login.evil.com/wp-admin/setup.php", "http://LOGIN.EVIL.COM.:8080/%77p-ADMIN/x.PHP?a=1",
             "https://user:pass@sub.evil.com:443/path", "https://evil.com.attacker.net/", "GET /%2e%2e/%2E%2E/etc/passwd",
             "C:\\Windows\\PowerShell.EXE -EncodedCommand SQBFAFgA", "Mozilla/5.0 (compatible; sqlmap/1.7)", "aéb", "line1\nline2", "a'b\tc\\d"]
-    base += ["abc", "abcd", r"a\bc", "a%b", "a_b", "élan"]
+    base += ["abc", "abcd", r"a\bc", "a%b", "a_b", "élan", "login.evil.com/r?u=https://google.com"]
     hosts = ["good.example", "shop.example", "cdn.example", "api.example"]
     paths = ["/", "/index.html", "/search?q=x", "/img/a.png", "/static/app.js", "/wp-login.php"]
     urls = base + [f"https://{rnd.choice(hosts)}{rnd.choice(paths)}" for _ in range(2000)]
@@ -83,7 +83,7 @@ try:
     psql(f"CREATE SERVER ch FOREIGN DATA WRAPPER wildcard_fdw OPTIONS (url 'http://127.0.0.1:{CHPORT}', database 'd')")
     psql("CREATE USER MAPPING FOR CURRENT_USER SERVER ch OPTIONS (bearer_token 'fdw-test-token')")
     psql("CREATE FOREIGN TABLE http_plain (id bigint, ts timestamp, url text) SERVER ch OPTIONS (table 'd.http')")
-    psql("CREATE FOREIGN TABLE http_mat (id bigint, ts timestamp, url text, url_lower text, url_decoded text, url_revdomain text) "
+    psql("CREATE FOREIGN TABLE http_mat (id bigint, ts timestamp, url text, url_lower text, url_decoded text, url_revdomain_v2 text) "
          "SERVER ch OPTIONS (table 'd.http', materialized_views 'true')")
     psql("CREATE FOREIGN TABLE http_candidate (id bigint, ts timestamp, url text) SERVER ch OPTIONS (table 'd.http', candidate_columns 'url')")
     psql("CREATE TABLE http_local AS SELECT id, ts, url FROM http_plain")
@@ -119,6 +119,18 @@ try:
     check("url_decoded" in plan, "materialized table: rewrite + pushdown target the url_decoded column")
     plan = psql("EXPLAIN (COSTS OFF) SELECT id FROM http_local WHERE wc_match(url, '*evil.com*', 'raw')")
     check("~~ '%evil.com%'" in plan, "planner rewrite: wc_match(.., 'raw') becomes LIKE on a local table")
+    for mode in ["force_generic_plan", "force_custom_plan"]:
+        result = subprocess.run(
+            [f"{PGBIN}/psql", "-h", work, "-p", PGPORT, "-d", "postgres", "-XAtq", "-v", "ON_ERROR_STOP=1"],
+            input=f"SET plan_cache_mode = {mode}; PREPARE scan_url(text) AS "
+                  "SELECT id FROM http_plain WHERE wc_match(url, $1); "
+                  "EXPLAIN (COSTS OFF) EXECUTE scan_url('*evil.com*');",
+            capture_output=True, text=True, check=True,
+        )
+        generic = mode == "force_generic_plan"
+        check(("parameterized pattern stays local" in result.stderr) == generic
+              and (" WHERE " in result.stdout.split("ClickHouse SQL")[1]) != generic,
+              f"{mode} reports local filtering or pushes a concrete pattern")
 
     # ---- Lake: Parquet files read by file(), pruned with the Puffin index
     os.makedirs(f"{work}/lake")

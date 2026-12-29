@@ -199,11 +199,30 @@ pub fn spec(raw: &str) -> Spec {
                 }
                 None => s.clone(),
             };
-            let lowered = value.to_ascii_lowercase();
+            // The regex must be in the same representation as the searched
+            // bytes. RE2 text cannot spell an invalid UTF-8 byte literally.
+            let decoded = View::Decoded.apply(value.as_bytes());
+            let (view, mut regex) = match std::str::from_utf8(&decoded) {
+                Ok(text) => (View::Decoded, esc(text).replace('\0', r"\x00")),
+                Err(_) => (View::Lower, esc(&value.to_ascii_lowercase())),
+            };
+            if let Some((_, rest)) = value.split_once("://") {
+                if !rest.contains(['/', '?', '#']) {
+                    let host = rest.rsplit('@').next().unwrap_or(rest);
+                    if !host.contains(':') || host.ends_with(']') {
+                        regex.push_str(r"\.?(:[0-9]+)?");
+                    }
+                }
+                // A trailing slash already starts a path prefix. Otherwise
+                // require a component boundary or a log field delimiter.
+                if !rest.ends_with('/') {
+                    regex.push_str(r#"([/?#\s"'<>]|$)"#);
+                }
+            }
             Spec {
                 itype,
-                regex: esc(&lowered),
-                view: View::Decoded,
+                regex,
+                view,
                 value,
             }
         }
@@ -246,6 +265,71 @@ mod tests {
         assert_eq!(classify("x@evil.com"), IndicatorType::Email);
         assert_eq!(classify("mimikatz.exe"), IndicatorType::Domain); // ambiguous by design: file names look like domains
         assert_eq!(classify("sekurlsa::logonpasswords"), IndicatorType::Other);
+    }
+
+    #[test]
+    fn urls_match_the_decoded_literal_once_and_keep_the_canonical_value() {
+        let s = spec("hxxp://EVIL[.]com/a%20B%2E%2A%00");
+        assert_eq!(s.value, "http://evil.com/a%20B%2E%2A%00");
+        assert_eq!(s.view, View::Decoded);
+        assert!(!s.regex.contains('\0'));
+        let m = Matcher::regex(&s.regex, s.view, false).unwrap();
+        assert!(m.is_match(s.value.as_bytes()));
+        assert!(m.is_match(b"GET http://evil.com/A b.*\x00 HTTP/1.1"));
+        assert!(!m.is_match(b"http://evil.com/a bzzz\x00"));
+        for raw in [
+            "http://evil.com/a%20b",
+            "http://evil.com/%252F",
+            "http://evil.com/%FF",
+            "http://evil.com/%%77",
+            "http://evil.com/%C3%A9",
+            "http://evil.com/a+b",
+        ] {
+            let s = spec(raw);
+            assert!(
+                Matcher::regex(&s.regex, s.view, false)
+                    .unwrap()
+                    .is_match(raw.as_bytes()),
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn url_boundaries_distinguish_hosts_and_path_components() {
+        let s = spec("http://evil.com");
+        let m = Matcher::regex(&s.regex, s.view, false).unwrap();
+        for tail in ["", "/", ":8080/x", "?x", "#section", " HTTP/1.1", "./"] {
+            assert!(
+                m.is_match(format!("GET http://evil.com{tail}").as_bytes()),
+                "{tail}"
+            );
+        }
+        for tail in [
+            "munity/",
+            ".attacker.net",
+            "@attacker.net/",
+            ":80@attacker.net/",
+            "-cdn/",
+        ] {
+            assert!(
+                !m.is_match(format!("http://evil.com{tail}").as_bytes()),
+                "{tail}"
+            );
+        }
+        let s = spec("http://evil.com/a");
+        let m = Matcher::regex(&s.regex, s.view, false).unwrap();
+        assert!(!m.is_match(b"http://evil.com/abc"));
+        assert!(m.is_match(b"http://evil.com/a/b"));
+        assert!(m.is_match(b"http://evil.com/a?b"));
+    }
+
+    #[test]
+    fn domain_uses_the_outer_authority() {
+        let s = spec("evil.com");
+        let m = Matcher::regex(&s.regex, s.view, false).unwrap();
+        assert!(m.is_match(b"evil.com/r?u=https://google.com"));
+        assert!(!m.is_match(b"google.com/r?u=https://evil.com"));
     }
 
     #[test]

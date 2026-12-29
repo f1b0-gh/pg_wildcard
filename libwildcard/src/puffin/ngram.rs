@@ -254,11 +254,11 @@ impl NgramIndex {
         let reserved = r.take(2)?;
         if canonical
             && (reserved != [0, 0]
-                || mask & !View::ALL.into_iter().fold(0u8, |m, v| m | 1 << v as u8) != 0)
+                || mask & !View::STORED.into_iter().fold(0u8, |m, v| m | 1 << v as u8) != 0)
         {
             return Err(NgramError::Corrupt("noncanonical header"));
         }
-        let views: Vec<View> = View::ALL
+        let views: Vec<View> = View::STORED
             .into_iter()
             .filter(|v| mask & (1 << (*v as u8)) != 0)
             .collect();
@@ -726,6 +726,24 @@ mod tests {
             .unwrap(),
             u64::MAX
         );
+    }
+
+    #[test]
+    fn legacy_hosts_cannot_exclude_outer_domain_matches() {
+        let value = b"evil.com/r?u=https://google.com";
+        assert_eq!(View::LegacyRevDomain.apply(value).as_ref(), b"com.google");
+        assert_eq!(View::RevDomain.apply(value).as_ref(), b"com.evil");
+        for view in [View::LegacyRevDomain, View::RevDomain] {
+            let mut builder = NgramIndexBuilder::new(&[view], 64);
+            let file = builder.add_file("hit");
+            builder.add_value(file, value);
+            let index = NgramIndex::decode(&builder.finish().encode()).unwrap();
+            let result = index
+                .candidates(Kind::Like, "com.evil", View::RevDomain)
+                .unwrap();
+            assert_eq!(result.files.len(), 1);
+            assert_eq!(result.used_index, view == View::RevDomain);
+        }
     }
 
     fn sample() -> NgramIndex {

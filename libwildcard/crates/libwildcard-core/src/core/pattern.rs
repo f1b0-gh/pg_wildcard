@@ -32,6 +32,26 @@ pub enum Piece {
     AnyMany,
 }
 
+/// SQL `LIKE` pattern for pieces (canonical escaping).
+pub fn like_pattern(pieces: &[Piece]) -> String {
+    let mut s = String::new();
+    for p in pieces {
+        match p {
+            Piece::Lit(v) => {
+                for c in String::from_utf8_lossy(v).chars() {
+                    if matches!(c, '\\' | '%' | '_') {
+                        s.push('\\');
+                    }
+                    s.push(c);
+                }
+            }
+            Piece::AnyOne => s.push('_'),
+            Piece::AnyMany => s.push('%'),
+        }
+    }
+    s
+}
+
 fn push_lit(out: &mut Vec<Piece>, b: u8) {
     match out.last_mut() {
         Some(Piece::Lit(v)) => v.push(b),

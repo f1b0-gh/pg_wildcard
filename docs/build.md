@@ -155,6 +155,9 @@ backends or `--no-default-features --features pg19,antalya` for Antalya alone.
 For a 0.2.0–0.2.3 installation, install the 0.2.4 library and SQL files, reconnect,
 then run `ALTER EXTENSION pg_wildcard UPDATE TO '0.2.4'`. Query
 `wc_backend_enabled('quickwit-native')` to check the loaded binary.
+If you use `revdomain`, follow the [domain search migration](semantics.md#upgrading-domain-searches-in-the-024-checkout)
+before resuming indexed queries. PostgreSQL cannot automatically rebuild
+expression indexes or stored columns after a change to an immutable function.
 
 The extension also declares PostgreSQL 14–17 features for compatibility checks.
 PostgreSQL 19 has paired Quickwit and Antalya SQL cursor timings. The earlier
@@ -172,8 +175,8 @@ PostgreSQL 17 extension-catalog cache identifier.
 Consumer and PostgreSQL jobs resolve the client from crates.io using the
 checked-in lockfiles. Standalone library jobs need no network-client dependency. The consumer job verifies compatibility crates, JSON/Arrow
 transport, the PostgreSQL-independent FDW harness and dependency licenses.
-The manual PostgreSQL workflow runs extension qualification across supported
-server majors. No companion repository variables or checkout token are required.
+Pull requests run the PostgreSQL workflow on 18.6 and 19.0. Manual dispatch
+adds the compatibility checks for 14–17. No companion repository variables or checkout token are required.
 
 The dependency-policy check pins Antalya 0.1.1, ClickHouse 0.15.3 and Arrow/Parquet
 59.3.3. Registry checksums identify the release; transport tests establish API

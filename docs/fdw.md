@@ -30,6 +30,16 @@ identity includes the token. Protect catalog access to mapping credentials.
 
 ## Options
 
+Both wrappers validate option names, scope and supported values at `CREATE`
+and `ALTER` time. Checks that need the combined server, user mapping and table
+configuration still run when the wrapper uses the table. The validators do
+not connect to either backend.
+
+Upgrading from 0.2.3 attaches the validator to the existing `wildcard_fdw`.
+PostgreSQL warns that dependent objects may have invalid options. It does
+not revalidate every existing object during the upgrade. Check existing
+servers, mappings and foreign tables against the option list before rollout.
+
 | Scope | Option | Default / meaning |
 | --- | --- | --- |
 | Server | `url` | `http://127.0.0.1:8123` |
@@ -40,7 +50,7 @@ identity includes the token. Protect catalog access to mapping credentials.
 | Server or table | `settings` | Allowlisted comma-separated `key=value` pairs; table value overrides server value |
 | Mapping | `bearer_token` | Required, nonempty |
 | Table | `table` | Remote source |
-| Table | `materialized_views` | Off; `true` uses conventional `<col>_<view>` columns |
+| Table | `materialized_views` | Off by default. Uses `<col>_<view>` columns, including [`<col>_revdomain_v2`](semantics.md#upgrading-domain-searches-in-the-024-checkout) |
 | Table | `lake_index` | Optional name in `wc_lake_index` |
 | Table | `lake_known_table` | Optional ClickHouse inventory loaded from `wc-lake export-pg` |
 | Table | `rows` | Optional planner row estimate |
@@ -108,6 +118,35 @@ statistics current and compare estimates with actual rows in `EXPLAIN ANALYZE`;
 changing the estimate affects planning, not remote filtering or indexing.
 
 ## Pushdown and rechecks
+
+### Prepared statements
+
+Both wrappers need a constant pattern for pushdown. When a generic plan leaves
+a parameter in a direct search predicate, the planner warns that the pattern
+stays local. The cached plan can then run repeatedly without another warning.
+Quickwit may read every original in the selected generation and ID range.
+Antalya may transfer enough rows to exceed the one-million-row or 64 MiB limit.
+Other supported conditions can still reduce that work.
+
+Compare plans for the same statement and parameter. In this example `http`
+is the table above. For Quickwit use `occurrence_id` and `message` on the
+Quickwit foreign table.
+
+```sql
+BEGIN;
+PREPARE hunt(text) AS SELECT id FROM http WHERE wc_match(url, $1);
+SET LOCAL plan_cache_mode = force_generic_plan;
+EXPLAIN EXECUTE hunt('*admin*');
+SET LOCAL plan_cache_mode = force_custom_plan;
+EXPLAIN EXECUTE hunt('*admin*');
+DEALLOCATE hunt;
+COMMIT;
+```
+
+Inspect `ClickHouse SQL` or `Quickwit strategy`. Custom planning adds work
+per execution. Use it for a transaction when the saved scan cost warrants it.
+
+### Supported predicates
 
 Constant-pattern `wc_match`, `wc_like` and `wc_regex` calls compile to exact
 native predicates. Supported ordinary comparisons, LIKE/NOT LIKE, NULL tests
@@ -395,6 +434,12 @@ Reuse pooled PostgreSQL backends when adaptive preparation matters: preferences
 are backend-local and expire 60 seconds after insertion even when frequently used.
 
 ## PostgreSQL Quickwit candidate scans
+
+An ordinary `LIMIT` may stop local tuple delivery before the remote search
+completes. Closing a started Quickwit scan consumes remaining candidate pages
+and checks the binding. Antalya drains for terminal confirmation unless the
+remote query itself has a safe ordered limit. Measure statement completion or
+cursor close as well as time to first delivery.
 
 The `quickwit_fdw` table exposes `occurrence_id bigint, message text`. The default PG19 build
 includes the version-pinned LeafSearch transport and REST. Build with

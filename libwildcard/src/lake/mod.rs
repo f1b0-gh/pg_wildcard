@@ -151,7 +151,7 @@ pub fn export_pg(
 ) -> Result<(), LakeError> {
     std::fs::create_dir_all(dir)?;
     let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
-    let views: Vec<&str> = index.views.iter().map(|v| v.name()).collect();
+    let views: Vec<&str> = index.views.iter().map(|v| v.storage_name()).collect();
     std::fs::write(
         dir.join("index.csv"),
         format!(

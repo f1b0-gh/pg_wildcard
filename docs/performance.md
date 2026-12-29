@@ -3,6 +3,11 @@
 
 Hot-search times are median milliseconds to the first eight verified occurrences / all matches unless a row specifies a different metric. Each route checked its complete occurrence-ID set against the original values, including matches in the uncovered file. A dash marks an engine outside that trial.
 
+The first eight measure delivery. A PostgreSQL statement with `LIMIT 8` can
+still wait for a foreign scan to drain and verify the remaining response.
+Use completion time when estimating that cost. The small, single-client
+trials give no estimate of production throughput under concurrent ingestion.
+
 ## Matched hot-log searches
 
 | Workload | Quickwit | Antalya | Elasticsearch | Standalone Lucene |
@@ -72,6 +77,41 @@ On 3,200 rows the signed-ID bounds cut the native search from 100 splits and
 25 candidate pages to 10 splits and three pages. It returned the first eight
 matches ahead of Antalya in every block. The separate seal took 7.57 s and
 403 object GETs to authenticate all 100 splits. [PostgreSQL FDW qualification](../tests/fdw/README.md)
+
+## Local PostgreSQL trigrams
+
+On 2026-12-29 we measured ordinary PostgreSQL `LIKE` on ten million synthetic
+HTTP messages in one generation. The temporary table uses the columns and
+primary key of `wildcard_qw.original`. This trial measures the local alternative
+available when PostgreSQL already stores every original. It runs no FDW and
+uses a different corpus and query order from the 98,304-row trials above.
+
+Median execution time in milliseconds over five alternating runs after one
+warmup per plan. Each query returns every matching ID to the executor without
+sorting or network delivery. The bitmap plans use `gin_trgm_ops` on `message`.
+
+| SQL pattern | Matches | Sequential, 8 MiB | GIN, 8 MiB | Sequential, 2 GiB | GIN, 2 GiB |
+|---|---:|---:|---:|---:|---:|
+| `net-%` | 20,000 | 6,133.1 | 12,659.6 | 2,287.8 | 219.1 |
+| `%landing%` | 16,000 | 7,853.0 | 13,831.5 | 4,831.7 | 60.9 |
+| `%images%` | 4,278,858 | 8,238.1 | 9,008.5 | 5,017.1 | 5,341.3 |
+
+With `temp_buffers` set to 2 GiB, every plan found all its blocks in local
+buffers. GIN helped the two selective searches. For `%images%`, which
+matched 43% of rows, a sequential scan was faster. With 8 MiB the GIN
+scan for `%landing%` ranged from 188 to 15,866 ms. The host was also
+compiling Rust code, and the two sessions ran at different times. Their
+difference cannot be attributed to buffer size alone. Recheck on your own
+permanent table, which uses shared buffers.
+
+PostgreSQL 19.0 with pg_trgm 1.6 used one client, a two-CPU container limit,
+256 MiB shared buffers, 64 MiB work memory, no JIT and no parallel workers.
+The heap occupied 962,519,040 bytes and GIN added 493,969,408 bytes. The
+index builds took 361.9 and 353.2 seconds. Checking the generated ID rules
+against all three patterns found zero membership mismatches in both runs.
+All 72 plans returned the expected counts.
+[Individual timings and buffer counts](../tests/benchmarks/results/2026-12-29/pg_trgm.csv) ·
+[Reproduce the baseline](../tests/benchmarks/README.md#local-pg_trgm-baseline)
 
 ## RustFS hydration and publication
 

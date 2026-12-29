@@ -31,7 +31,6 @@ mod matcher_callsite;
 mod matcher_config;
 #[cfg(feature = "quickwit")]
 mod quickwit;
-#[cfg(feature = "antalya")]
 mod support;
 
 ::pgrx::pg_module_magic!(name, version);
@@ -56,6 +55,7 @@ fn kind_arg(name: &str) -> Kind {
         .unwrap_or_else(|e| error!("pg_wildcard: {e}"))
 }
 
+#[cfg(feature = "antalya")]
 fn views_arg(list: &str) -> Vec<View> {
     list.split(',').map(|s| view_arg(s.trim())).collect()
 }
@@ -550,7 +550,18 @@ fn lake_load(index_name: &str) -> LakeIndex {
             }
         }
         LakeIndex {
-            views: views_arg(&views),
+            // Unversioned revdomain inventories predate outer-host extraction.
+            views: views
+                .split(',')
+                .map(|s| match s.trim() {
+                    "revdomain_v2" => View::RevDomain,
+                    "revdomain_v1" => View::LegacyRevDomain,
+                    name => match view_arg(name) {
+                        View::RevDomain => View::LegacyRevDomain,
+                        view => view,
+                    },
+                })
+                .collect(),
             paths,
             unindexed,
         }
@@ -954,6 +965,18 @@ mod tests {
 
     #[pg_test]
     fn indicators() {
+        assert!(b(
+            "SELECT wc_regex('http://evil.com/a%20b', regex, false, view)
+                   FROM wc_indicator('http://evil.com/a%20b')"
+        ));
+        assert!(b(
+            "SELECT wc_regex('evil.com/r?u=https://google.com', regex, false, view)
+                   FROM wc_indicator('evil.com')"
+        ));
+        assert!(!b(
+            "SELECT wc_regex('http://evil.community/', regex, false, view)
+                    FROM wc_indicator('http://evil.com')"
+        ));
         assert_eq!(
             s("SELECT wc_refang('hxxp://evil[.]com')"),
             "http://evil.com"
@@ -967,6 +990,63 @@ mod tests {
                 .unwrap()
                 .unwrap(),
             1
+        );
+    }
+
+    #[cfg(feature = "quickwit")]
+    #[pg_test(error = "quickwit_fdw: unknown or misplaced option")]
+    fn quickwit_rejects_misspelled_server_option_at_creation() {
+        Spi::run("CREATE SERVER bad FOREIGN DATA WRAPPER quickwit_fdw OPTIONS (urrl 'redacted')")
+            .unwrap();
+    }
+
+    #[cfg(feature = "quickwit")]
+    #[pg_test(error = "quickwit_fdw: invalid value for page_size")]
+    fn quickwit_rejects_bad_page_size_at_alter() {
+        Spi::run(
+            "CREATE SERVER qw FOREIGN DATA WRAPPER quickwit_fdw OPTIONS (url 'http://127.0.0.1:1');
+                  CREATE FOREIGN TABLE logs (occurrence_id bigint, message text)
+                  SERVER qw OPTIONS (index_id 'logs', generation 'g');
+                  ALTER FOREIGN TABLE logs OPTIONS (ADD page_size '0')",
+        )
+        .unwrap();
+    }
+
+    #[cfg(feature = "antalya")]
+    #[pg_test(error = "wildcard_fdw: unknown or misplaced option")]
+    fn antalya_rejects_misplaced_credentials_at_creation() {
+        Spi::run(
+            "CREATE SERVER bad FOREIGN DATA WRAPPER wildcard_fdw OPTIONS (bearer_token 'redacted')",
+        )
+        .unwrap();
+    }
+
+    #[cfg(feature = "quickwit")]
+    #[pg_test]
+    fn quickwit_generic_patterns_recheck_each_execution() {
+        Spi::run("CREATE SERVER qw FOREIGN DATA WRAPPER quickwit_fdw OPTIONS (url 'http://127.0.0.1:1');
+                  CREATE USER MAPPING FOR CURRENT_USER SERVER qw;
+                  CREATE FOREIGN TABLE logs (occurrence_id bigint, message text)
+                  SERVER qw OPTIONS (index_id 'logs', generation 'g');
+                  INSERT INTO wildcard_qw.original (generation, occurrence_id, message)
+                  VALUES ('g',1,'blue'), ('g',2,'green');
+                  SET LOCAL plan_cache_mode = force_generic_plan;
+                  PREPARE search_logs(text) AS SELECT message FROM logs WHERE wc_match(message, $1)").unwrap();
+        assert_eq!(s("EXECUTE search_logs('b*')"), "blue");
+        assert_eq!(s("EXECUTE search_logs('g*')"), "green");
+        Spi::run("DEALLOCATE search_logs").unwrap();
+    }
+
+    #[pg_test]
+    fn old_domain_inventory_cannot_prune_current_matches() {
+        Spi::run(
+            "INSERT INTO wc_lake_index VALUES ('old', 'url', 'revdomain', 1);
+                  INSERT INTO wc_lake_file VALUES ('old', 0, 'old.parquet', 1, false)",
+        )
+        .unwrap();
+        assert_eq!(
+            s("SELECT wc_lake_candidates('old', 'com.evil', 'like', 'revdomain')"),
+            "old.parquet"
         );
     }
 
@@ -1037,14 +1117,13 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "antalya")]
     #[pg_test]
     fn planner_rewrite_keeps_semantics() {
         Spi::run("CREATE TEMP TABLE t(u text)").unwrap();
         Spi::run("INSERT INTO t VALUES (E'a\\nb'), ('aéb'), ('a%b'), ('a_b'), ('ab'), (E'x\\\\y')")
             .unwrap();
         let n = |sql: &str| Spi::get_one::<i64>(sql).unwrap().unwrap();
-        // rewritten to LIKE (column argument) vs evaluated by wc_* (constant argument)
+        // A row-dependent pattern forces the original matcher to evaluate it.
         for (pat, kind) in [
             ("a?b", "wc_match"),
             ("a_b", "wc_like"),
@@ -1054,13 +1133,19 @@ mod tests {
         ] {
             let rewritten = n(&format!("SELECT count(*) FROM t WHERE {kind}(u, '{pat}')"));
             let direct = n(&format!(
-                "SELECT count(*) FROM t WHERE {kind}(u || '', '{pat}', 'raw')"
+                "SELECT count(*) FROM t WHERE {kind}(u, '{pat}' || left(u, 0), 'raw')"
             ));
             assert_eq!(rewritten, direct, "{kind} {pat}");
         }
+        Spi::run(
+            "CREATE EXTENSION IF NOT EXISTS pg_trgm;
+                  CREATE INDEX message_trgm ON t USING gin (u gin_trgm_ops);
+                  SET LOCAL enable_seqscan = off",
+        )
+        .unwrap();
         let plan: String = Spi::connect(|c| {
             c.select(
-                "EXPLAIN (COSTS OFF) SELECT * FROM t WHERE wc_match(u, '*é*')",
+                "EXPLAIN (COSTS OFF) SELECT * FROM t WHERE wc_match(u, '*aéb*')",
                 None,
                 &[],
             )
@@ -1069,7 +1154,10 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n")
         });
-        assert!(plan.contains("~~"), "{plan}");
+        assert!(
+            plan.contains("~~") && plan.contains("message_trgm"),
+            "{plan}"
+        );
     }
 
     #[cfg(feature = "antalya")]

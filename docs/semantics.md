@@ -114,11 +114,43 @@ Percent decoding follows `decodeURLComponent`: `%XY` decodes only when both
 characters are hexadecimal. An invalid three-byte escape is copied as a unit:
 `%4%41` stays `%4%41`, while `%4G%41` becomes `%4GA`. A short trailing escape
 is copied. `+` stays `+`.
+For example, `%%77p-admin` remains `%%77p-admin`. To flag malformed escapes
+alongside decoded matches, check the original bytes in a separate predicate.
+The second branch includes other malformed URLs for inspection.
 
-Host extraction removes the scheme, user information, numeric port and
-path/query/fragment when present. For example,
+```sql
+SELECT url FROM http
+WHERE wc_match(url, '*wp-admin*', 'decoded')
+   OR wc_regex(url, '%([0-9A-Fa-f])?([^0-9A-Fa-f]|$)', false, 'raw');
+```
+
+Host extraction recognizes a scheme only at the start of the field. Its
+first character must be an ASCII letter, followed by ASCII letters, digits,
+`+`, `-` or `.` before `://`. A URL inside a path, query or fragment cannot
+replace the outer host. For example, `evil.com/r?u=https://google.com`
+becomes `com.evil`. The transform removes user information and numeric ports.
 `https://User@WWW.Example.com.:8080/x` becomes `com.example.www` in `revdomain`.
 This is a search representation, not URL validation or a public-suffix parser.
+
+### Upgrading domain searches in the 0.2.4 checkout
+
+The corrected host transform has its own gram ID (5). Existing Puffin indexes
+with ID 3 and unversioned PostgreSQL inventories cannot exclude files for a
+new domain search. Rebuild and re-export the index to restore pruning.
+The query view remains `revdomain`. New PostgreSQL inventory records use
+`revdomain_v2` and generated ClickHouse columns use `<col>_revdomain_v2`.
+Generate and populate those columns before enabling `materialized_views`.
+While migrating, disable that option so the wrapper computes the view from
+the raw value. Recreate watchlist materialized views, refresh stored indicator
+specifications and rebuild PostgreSQL expression indexes or stored derived
+columns that depend on the old host transform.
+
+Rust callers with exhaustive matches on `View` need an arm for
+`View::LegacyRevDomain` when reading old indexes. Use `View::ALL` for current
+searches and `View::from_u8` to interpret a stored ID. The current views no
+longer have consecutive IDs.
+
+### Writing patterns
 
 `winpath` preserves separator counts, UNC structure, dot segments, percent
 escapes, NUL and non-ASCII bytes. It does not resolve filesystem paths.
@@ -142,7 +174,8 @@ Grams are three-symbol windows over bytes with separate start/end symbols and
 a namespace for each view. Literal runs produce conjunctions; alternatives
 produce disjunctions. Unsupported or over-budget analysis widens the plan.
 `wc_explain` displays it; `ALL` means that the pattern cannot prune candidates.
-View IDs are `raw=0`, `lower=1`, `decoded=2`, `revdomain=3`, `winpath=4`.
+Current view IDs are `raw=0`, `lower=1`, `decoded=2`, `winpath=4`, `revdomain=5`.
+ID 3 is reserved for legacy domain postings.
 
 When literals, prefixes and suffixes leave a regex at `ALL`, the planner looks
 inside mandatory concatenations for a short run of literals and finite character
