@@ -1,6 +1,25 @@
 # Published packages
 
-The published release is 0.2.3. The 0.2.4 source checkout contains additional crates and a different backend selection. The [2026-11-23 benchmark tag](https://github.com/f1b0-gh/pg_wildcard/tree/benchmark-evidence-2026-11-23) identifies the measured source for that campaign. Later trials have their own [protocol and results](performance.md).
+## 0.2.4
+
+The Rust library enables Quickwit by default. The PostgreSQL extension defaults
+to PostgreSQL 19 with native Quickwit and REST. Keep `antalya` enabled when
+[upgrading an existing installation](../pg_wildcard/README.md#upgrading-from-020-through-023).
+Follow the [domain search migration](semantics.md#upgrading-domain-searches-in-the-024-checkout)
+if you store derived domains or related indexes.
+
+| Package | Registry record with SHA-256 |
+| --- | --- |
+| [pg_wildcard 0.2.4](https://crates.io/crates/pg_wildcard/0.2.4) | [Version and checksum](https://crates.io/api/v1/crates/pg_wildcard/0.2.4) |
+| [libwildcard 0.2.4](https://crates.io/crates/libwildcard/0.2.4) | [Version and checksum](https://crates.io/api/v1/crates/libwildcard/0.2.4) |
+| [libwildcard-core 0.2.4](https://crates.io/crates/libwildcard-core/0.2.4) | [Version and checksum](https://crates.io/api/v1/crates/libwildcard-core/0.2.4) |
+| [libwildcard-quickwit 0.2.4](https://crates.io/crates/libwildcard-quickwit/0.2.4) | [Version and checksum](https://crates.io/api/v1/crates/libwildcard-quickwit/0.2.4) |
+| [libwildcard-antalya 0.2.4](https://crates.io/crates/libwildcard-antalya/0.2.4) | [Version and checksum](https://crates.io/api/v1/crates/libwildcard-antalya/0.2.4) |
+| [wildcard-quickwit-client 0.2.4](https://crates.io/crates/wildcard-quickwit-client/0.2.4) | [Version and checksum](https://crates.io/api/v1/crates/wildcard-quickwit-client/0.2.4) |
+
+## 0.2.3
+
+The [2026-11-23 benchmark tag](https://github.com/f1b0-gh/pg_wildcard/tree/benchmark-evidence-2026-11-23) identifies the measured source for that campaign. Later trials have their own [protocol and results](performance.md).
 
 | Package | Source | SHA-256 of the .crate archive |
 | --- | --- | --- |
