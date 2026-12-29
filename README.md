@@ -82,9 +82,9 @@ delivery and use a separate dataset from the engine trials.
 
 ## Documentation for the 0.2.4 source checkout
 
-[Build and backend selection](docs/build.md) · [SQL API](docs/sql-api.md) · [FDW](docs/fdw.md) ·
+[Architecture](ARCHITECTURE.md) · [Build and backend selection](docs/build.md) · [SQL API](docs/sql-api.md) · [FDW](docs/fdw.md) ·
 [Iceberg](docs/lake.md) · [Operations](docs/operations.md) · [Testing](docs/testing.md)
 
-Apache-2.0 · [License](LICENSE) · [Notices](NOTICE).
+Copyright 2026 The pg_wildcard Authors · [Apache-2.0](LICENSE) · [Licensing and distribution](docs/build.md#licensing-and-distribution).
 
 [Rust crate reference](docs/rust-crates.md)
