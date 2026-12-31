@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Testing
 
-Run commands from the repository root unless stated otherwise. Use Rust 1.99.1
+Run commands from the repository root unless stated otherwise. Use Rust 1.101.0
 and the checked-in lockfiles. [Build setup](build.md) covers the compiler,
 PostgreSQL and registry-client prerequisites.
 
@@ -239,7 +239,7 @@ against chDB. The jobs fail if the pinned packages are unavailable. Manual
 dispatch also runs Antalya compatibility checks on 14–17 with available minor
 releases. Native Docker fixtures and DNS-stall tests remain separate.
 
-Actions are pinned by commit, Rust is pinned to 1.99.1, and the Python interpreter
+Actions are pinned by commit, Rust is pinned to 1.101.0, and the Python interpreter
 is 3.12. [Python test engines](../.github/requirements.txt) have exact direct
 pins; CI logs the resolved transitive packages and ClickHouse engine version.
 Those Python packages do not determine the Rust Arrow ABI. The
