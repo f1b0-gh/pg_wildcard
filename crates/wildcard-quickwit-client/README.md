@@ -51,3 +51,5 @@ signed range, gap, overflow, cancellation and deadline controls.
 cargo test --locked -p wildcard-quickwit-client
 python3 crates/wildcard-quickwit-client/tests/live.py --rest http://localhost:7280 --grpc http://localhost:7281
 ```
+
+[Architecture](ARCHITECTURE.md)
