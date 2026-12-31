@@ -1,4 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
+
+The foreign data wrapper must decode remote values consistently. This harness tests the production transport and decoder by including their source directly.
+
 # PostgreSQL-independent transport checks
 
 This test-only Cargo workspace includes the production FDW transport and value
@@ -57,3 +60,5 @@ cancellation, cache isolation and a single deadline across probes and data.
 The default image rejects `in_band`; the explicit newer fixture checks framed
 completion with zero data control requests. Body wait includes server work and
 scheduling; it is not pure network time. HTTP bytes exclude headers/TLS.
+
+[Architecture](ARCHITECTURE.md)

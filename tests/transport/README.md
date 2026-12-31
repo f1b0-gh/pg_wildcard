@@ -1,4 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
+
+Remote result framing needs independent checks for truncation and oversized data. This harness exercises JSON and Arrow HTTP exchanges and credential redaction.
+
 # Transport regression tests
 
 This independent, unpublished Cargo workspace exercises JSON and Arrow HTTP
@@ -40,3 +43,5 @@ require four CPU-bound Rust workers. Server queries set `max_threads=4` for a
 single query or `max_threads=1` per concurrent batch, inside a four-CPU fixture;
 these settings do not cap every auxiliary server thread. These are benchmark
 integration policies, not a production snapshot or multi-tenant execution service.
+
+[Architecture](ARCHITECTURE.md)
