@@ -119,3 +119,5 @@ remaining work at cursor close. See the [measurement protocol](https://github.co
 <!-- backend-comparison:end -->
 
 [0.2.4 archive checksum](https://crates.io/api/v1/crates/libwildcard/0.2.4)
+
+[Architecture](ARCHITECTURE.md)
