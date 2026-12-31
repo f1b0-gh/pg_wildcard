@@ -12,8 +12,8 @@ repository = "https://github.com/f1b0-gh/pg_wildcard"
 [dependencies]
 libwildcard = { workspace = true, features = ["quickwit"] }
 prost = "=0.14.6"
-tonic = { version = "=0.14.9", default-features = false, features = ["channel", "tls-ring", "tls-native-roots"] }
-tonic-prost = "=0.14.9"
+tonic = { version = "=0.14.11", default-features = false, features = ["channel", "tls-ring", "tls-native-roots"] }
+tonic-prost = "=0.14.11"
 http = "1"
 serde_json.workspace = true
 thiserror.workspace = true
