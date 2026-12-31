@@ -87,7 +87,7 @@ completion receipt. The optional gRPC client lives in its own package. Select
 
 ## Build
 
-Rust 1.99.1 is pinned for this package. Its lockfile resolves Arrow/Parquet to
+Rust 1.101.0 is pinned for this package. Its lockfile resolves Arrow/Parquet to
 59.3.3. Run these commands from this directory:
 
 ```sh

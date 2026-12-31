@@ -77,7 +77,7 @@ the exhaustive stream and delivers each occurrence once. The default
 
 Use `quickwit,lake` or `antalya,lake` for backend-independent Parquet reads and
 `puffin` for codecs. The historical `cold` feature includes the Antalya lake
-SQL helpers and the CLI. Rust 1.99.1 is pinned and the lockfile resolves
+SQL helpers and the CLI. Rust 1.101.0 is pinned and the lockfile resolves
 Arrow/Parquet to 59.3.3.
 
 | Compatibility import | Canonical import |

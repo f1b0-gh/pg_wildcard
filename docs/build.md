@@ -7,7 +7,7 @@ This guide covers the 0.2.4 checkout and [crates.io packages](releases.md). For 
 
 | Component | Requirement |
 |---|---|
-| Rust | 1.99.1, pinned in both workspaces |
+| Rust | 1.101.0, pinned in both workspaces |
 | Arrow / Parquet | 59.3.3 in the retained lockfiles |
 | PostgreSQL extension | PostgreSQL 18.6 or 19.0, pgrx 0.19.4, C compiler, Clang/libclang, ICU and server headers |
 | Remote FDW transport | Antalya uses `antalya-rs` 0.1.1 with Arrow 59.3.3. The Quickwit-only profile uses HTTP with rustls. |
